@@ -5,7 +5,7 @@
 #include "data.h"
 #include "trig.h"
 SMS_EMBED_SEGA_ROM_HEADER(9999,0);
-SMS_EMBED_SDSC_HEADER(2,0,2026,12,22,"Claude","Knuckle Meridian","Prerendered 3D fighter");
+SMS_EMBED_SDSC_HEADER(3,0,2026,12,27,"Claude","Knuckle Meridian","Prerendered 3D fighter");
 
 #define U 1
 #define D 2
@@ -14,18 +14,22 @@ SMS_EMBED_SDSC_HEADER(2,0,2026,12,22,"Claude","Knuckle Meridian","Prerendered 3D
 #define B1 16
 #define B2 32
 #define GROUND 170
-#define FR(c,f,l) frame_dir[((u16)(c)*NFRAMES+(f))*2+(l)]
-enum{IDLE,WALKF,WALKB,CROUCH,JUMP,ATTACK,GUARD,HIT,FALL,DOWN,GETUP,SIDE,DASHF,DASHB,WIN};
+enum{IDLE,WALKF,WALKB,CROUCH,JUMP,ATTACK,GUARD,HIT,FALL,DOWN,GETUP,SIDE,DASHF,DASHB,WIN,HELD,GRAB,TECH};
+enum{ARCADE,VERSUS,SURVIVAL,TIMEATK,TRAINING};
 typedef struct{
  s16 x,z,y,v,vy;                      /* ring position, height, speed: 1/16 px */
  u8 h,va;                             /* heading and direction of travel, 256 = full turn */
  u8 sx,sy,sdir,ut,dt,wall;
- u8 ch,face,st,step,tm,mv,done,hp,hpd,wins,inv,stun,buf,jug,combo,held,press,tapk,tapt,anim,want,low,hitby;
+ u8 ch,face,st,step,tm,mv,done,hp,hpd,wins,inv,stun,buf,jug,combo,held,press,tapk,tapt,anim,want,low,hitby,str,tech,cshow,cdmg;
  /* tile streaming */
  u8 buf_on,loading,left,jbank,shown,next;const u8*jsrc;u16 jdst;
  u8 np[2];
 }Fighter;
 Fighter f[2];
+/* The fighter being processed is worked on in this fixed copy: absolute addressing is far smaller and faster than
+   going through a pointer. Only the fight state (the first HOT bytes) is copied, not the streaming state. */
+Fighter me;
+#define HOT 45
 u8 offs[2][2][36];
 u8 saty[64],satxn[128],satn;
 u8 game_state,mode,skill,stage_no,round_no,timer,ttick,cpu2,winner,fcount,paused,hitstop,shake;
@@ -38,7 +42,7 @@ u16 camA,bscroll;                     /* heading in panorama px (1920 = full tur
 u16 camcol;s16 pan;u8 ang,axis_,near_px,cam_go,cam_lock,vram_busy,stbank;
 s16 cam_spin;u8 focus;
 u16 cache[128];u16 colb[2][14];u8 coln[2],cbn;
-const u8*fl_src[8];u8 fl_bank,sh_next[8],sh_now[8];
+const u8*fl_src[8];u8 fl_bank,fl_rev,sh_next[8],sh_now[8];
 /* queued name-table writes: VRAM is only touched before the first floor interrupt */
 u16 qa[64],qv[64];u8 qh,qt;
 const u8*gl_src;u16 gl_dst;
@@ -46,6 +50,17 @@ const u8*up_src;u8 up_n;
 u8 frames_total;   /* counts video frames in ISR for lag checks */
 volatile u8 vcount_;u8 maxlag;u16 livef,lagn;
 
+u8 best_surv,hp_carry;u16 ta_frames,ta_best;
+u8 me_i;
+static void copy_hot(void*d,const void*s) __naked{__asm
+ ex de,hl
+ .rept 45
+ ldi
+ .endm
+ ret
+__endasm;}
+static void load_me(u8 i){me_i=i;if(i)copy_hot(&me,&f[1]);else copy_hot(&me,&f[0]);}
+static void store_me(void){if(me_i)copy_hot(&f[1],&me);else copy_hot(&f[0],&me);}
 static u8 rnd(void){rng^=rng<<7;rng^=rng>>9;rng^=rng<<8;return (u8)rng;}
 
 #define PX(v) ((s8)((u16)((v)<<4)>>8))
@@ -291,18 +306,62 @@ static void music(void*m){DI;PSGPlay(m);EI;}
 static void jingle(void*m){DI;PSGPlayNoRepeat(m);EI;}
 static void sfx(void*s){DI;PSGSFXPlay(s,SFX_CHANNELS2AND3);EI;}
 static void music_stop(void){DI;PSGStop();EI;}
+/* sampled voice: two PSG channels held at a constant level, their volumes rewritten every second scanline (7867 Hz).
+   Timing comes from the V counter, so the floor's interrupts keep running underneath. The game waits meanwhile. */
+const u8*vx_p;u16 vx_n;
+static void vox_play(void) __naked{__asm
+ ld a,#0x81
+ out (0x7F),a
+ xor a
+ out (0x7F),a
+ ld a,#0xA1
+ out (0x7F),a
+ xor a
+ out (0x7F),a
+ ld hl,(_vx_p)
+ ld de,(_vx_n)
+ ld b,#0
+1$:                       ; one sample per pair of scanlines, tied to the beam: a late one cannot delay the rest
+ in a,(0x7E)
+ and #0xFE
+ cp b
+ jr z,1$
+ ld b,a
+ ld a,(hl)
+ rrca
+ rrca
+ rrca
+ rrca
+ and #15
+ or #0x90
+ out (0x7F),a
+ ld a,(hl)
+ and #15
+ or #0xB0
+ out (0x7F),a
+ inc hl
+ dec de
+ ld a,d
+ or e
+ jr nz,1$
+ ret
+__endasm;}
+static void vox(u8 bank,const u8*s,u16 n){mute=1;DI;PSGSFXStop();PSGSilenceChannels();EI;SMS_mapROMBank(bank);vx_p=s;vx_n=n;vox_play();PSGSilenceChannels();PSGRestoreVolumes();mute=0;}
 
 /* ---------- streaming ---------- */
 static void job(u8 i){
- Fighter*p=i?&f[1]:&f[0];const Ref*r;const u8*q;u8 n,b;u8*o;u8 w;
+ static Fighter*p;static const Ref*r;static const u8*q;static u8 n,b,k,w,lc[2]={99,99};static u8*o;static const Ref*base[2];
+ p=i?&f[1]:&f[0];
  if(p->loading)return;w=p->want|(p->face<<7);if(w==p->shown||p->ch>5)return;
- r=&FR(p->ch,p->want,p->face);SMS_mapROMBank(r->bank);q=r->p;n=*q++;b=p->buf_on^1;
+ SMS_mapROMBank(FDIR_BANK);
+ if(lc[i]!=p->ch){lc[i]=p->ch;base[i]=FDIR+(u16)p->ch*(NFRAMES*2);}
+ {static u16 ix;ix=p->want;ix+=ix;ix+=p->face;r=base[i]+ix;}   /* 16-bit on purpose: SDCC sign-extends an 8-bit shift here */k=r->bank;q=r->p;SMS_mapROMBank(k);n=*q++;if(n>18)return;b=p->buf_on^1;
  p->np[b]=n;o=offs[i][b];memcpy(o,q,n<<1);q+=n<<1;
- p->jsrc=q;p->jbank=r->bank;p->left=n;p->next=w;p->loading=1;
+ p->jsrc=q;p->jbank=k;p->left=n;p->next=w;p->loading=1;
  p->jdst=0x4000|((256+(i?72:0)+(b?36:0))<<5);
 }
 static void pump(u8 i,u8 n,u8 fast){
- Fighter*p=&f[i];
+ Fighter*p=i?&f[1]:&f[0];
  if(!p->loading)return;
  if(n>p->left)n=p->left;
  SMS_mapROMBank(p->jbank);up_src=p->jsrc;up_n=n;
@@ -485,8 +544,8 @@ static void build(void){
  job(0);job(1);
 }
 static void pads(void){
- u8 i,n;u16 k=SMS_getKeysStatus();
- for(i=0;i<2;i++){n=(u8)(i?(k>>6):k)&63;pp[i]=n&~pk[i];pk[i]=n;}
+ static u8 n;static u16 k;k=SMS_getKeysStatus();
+ n=(u8)k&63;pp[0]=n&~pk[0];pk[0]=n;n=(u8)((u16)(k<<2)>>8)&63;pp[1]=n&~pk[1];pk[1]=n;
 }
 static u8 atan8(s16 y,s16 x){
  u8 r,q=0;u16 a,b;
@@ -566,9 +625,11 @@ static void floor_blit(void) __naked{__asm
  ld de,#0x7C00
 1$:
  ld a,e
+ di                       ; an interrupt between the two halves would lose the address
  out (0xBF),a
  ld a,d
  out (0xBF),a
+ ei
  ld l,0(ix)
  ld h,1(ix)
  inc ix
@@ -593,9 +654,11 @@ static void col_blit(void) __naked{__asm
  ld bc,#0x0EBE
 1$:
  ld a,e
+ di                       ; an interrupt between the two halves would lose the address
  out (0xBF),a
  ld a,d
  out (0xBF),a
+ ei
  ld a,(hl)
  inc hl
  out (0xBE),a
@@ -611,6 +674,43 @@ static void col_blit(void) __naked{__asm
  djnz 1$
  ret
 __endasm;}
+/* same, reading each row backwards and flipping every tile: only half the angles are stored */
+static void floor_blit_r(void) __naked{__asm
+ push ix
+ ld ix,#_fl_src
+ ld de,#0x7C00
+1$:
+ ld a,e
+ di
+ out (0xBF),a
+ ld a,d
+ out (0xBF),a
+ ei
+ ld l,0(ix)
+ ld h,1(ix)
+ inc ix
+ inc ix
+ .rept 32
+ ld a,(hl)
+ out (0xBE),a
+ inc hl
+ ld a,(hl)
+ xor #2
+ out (0xBE),a
+ dec hl
+ dec hl
+ dec hl
+ .endm
+ ld hl,#64
+ add hl,de
+ ex de,hl
+ ld a,d
+ cp #0x7E
+ jp nz,1$
+ pop ix
+ ret
+__endasm;}
+static void floor_draw(void){SMS_mapROMBank(fl_bank);if(fl_rev)floor_blit_r();else floor_blit();}
 /* one background tile, src in up_src */
 static void tile_blit(void) __naked{__asm
  ld hl,(_up_src)
@@ -628,25 +728,40 @@ static void tile_blit2(void) __naked{__asm
  jp nz,1$
  ret
 __endasm;}
+/* Uploads must be finished before the floor's first interrupt at line 127, or the floor would be drawn with the
+   scenery's scroll. past(n): has the beam already reached visible line n? */
+static u8 past(u8 n){u8 v=SMS_getVCount();return v>=n&&v<192;}
+/* last upload of the frame is out: let the floor interrupts through, before any slow arithmetic */
+static void vram_done(void){vram_busy=0;if(past(63))SMS_setLineCounter(7);}
 /* bring panorama column j (unwrapped) into the slot cache; its map cells go to colb[n] */
 static u8 load_col(u16 j,u8 n){
  const u16*m;u8 r,s,k=0;u16 e,t;u16*o=colb[n];
  SMS_mapROMBank(stbank);m=(const u16*)(0x8000+(j%240)*56);coln[n]=(u8)j&31;
  for(r=14;r;r--){*o++=e=*m++;t=*m++;s=(u8)(t>>9);t&=511;
-  if(cache[s]!=t){cache[s]=t;up_src=(const u8*)(0x8000+(t<<5));SMS_setAddr(0x4000|((e&511)<<5));SMS_mapROMBank(stbank+1);tile_blit();SMS_mapROMBank(stbank);k++;}}
+  if(cache[s]!=t){if(past(112))return 0xFF;cache[s]=t;vram_busy=1;up_src=(const u8*)(0x8000+(t<<5));SMS_setAddr(0x4000|((e&511)<<5));SMS_mapROMBank(stbank+1);tile_blit();vram_done();SMS_mapROMBank(stbank);k++;}}
  return k;
 }
 static void put_col(u8 n){wc_src=(const u8*)colb[n];wc_dst=0x7880|(coln[n]<<1);col_blit();}
 static void floor_plan(void){
  u8 a=ang&63,r;const u8*s;
- if(a==63){fl_bank=stbank+1;s=(const u8*)(0x8000+15360);}
- else{fl_bank=stbank+2;while(a>=21){a-=21;fl_bank++;}s=(const u8*)(0x8000+(u16)a*768);}
- for(r=0;r<8;r++){u8 o=64+(s8)(smul((s8)pan,krow[r])>>6),c=(u8)(o+7)>>3;sh_next[r]=(c<<3)-o;fl_src[r]=s+(c<<1);s+=96;}
+ fl_rev=0;if(a>32){a=64-a;fl_rev=1;}
+ fl_bank=stbank+2;if(a>=21){a-=21;fl_bank++;}s=(const u8*)(0x8000+(u16)a*768);
+ {static s16 lp=999;static u8 cc[8];static u8*c;static const u8**d;
+  if(lp!=pan){lp=pan;for(r=0;r<8;r++){u8 o=64+(s8)(smul((s8)pan,krow[r])>>6),k=(u8)(o+7)>>3;sh_next[r]=(k<<3)-o;cc[r]=k<<1;}}
+  c=cc;d=fl_src;
+  if(fl_rev){s+=94;for(r=8;r;r--){*d++=s-*c++;s+=96;}}else for(r=8;r;r--){*d++=s+*c++;s+=96;}
+ }
 }
-static void set_ang(void){ang=(u8)(((camA%1920)<<1)/15);}
+/* ang = (camA mod 1920) * 2/15, by shifts; the wrapped heading is tracked rather than divided out */
+static void set_ang(void){
+ static u16 last;static s16 w;
+ w+=(s16)(camA-last);last=camA;while(w<0)w+=1920;while(w>=1920)w-=1920;
+ {u16 x=(u16)w<<3;x+=(u16)w>>1;x+=(u8)(x>>8);x<<=2;ang=(u8)(x>>8);}
+}
 static u8 cam_plan(void){
- s16 d,p;u16 b,c;u8 k=0,go=0;
- cbn=0;
+ s16 d,p;u16 b,c;u8 k=0,go=0,n;
+ static u16 oA,oc;static s16 op;
+ cbn=0;oA=camA;oc=camcol;op=pan;
  if(cam_spin){camA+=cam_spin;go=1;}
  else{
   s8 e=axis_-ang;if(e>64||e<-64)e+=128;
@@ -659,8 +774,11 @@ static u8 cam_plan(void){
  set_ang();
  b=camA-128+((pan*3)>>3);c=b>>3;
  while(camcol!=c&&cbn<2&&k<5){
-  if((s16)(c-camcol)>0){camcol++;k+=load_col(camcol+32,cbn++);}
-  else{camcol--;k+=load_col(camcol+1,cbn++);}
+  if((s16)(c-camcol)>0){camcol++;n=load_col(camcol+32,cbn++);}
+  else{camcol--;n=load_col(camcol+1,cbn++);}
+  if(n==0xFF){ /* out of time: undo the whole step and retry next frame (tiles already loaded stay cached) */
+   camA=oA;camcol=oc;pan=op;cbn=0;set_ang();return 0xFF;}
+  k+=n;
  }
  if(camcol!=c)b=(s16)(c-camcol)>0?(camcol<<3)+7:camcol<<3;
  bscroll=b;floor_plan();cam_go=1;return k;
@@ -669,35 +787,46 @@ static void mq(u8 x,u8 y,u16 v){qa[qt]=XYtoADDR(x,y);qv[qt]=v;qt=(qt+1)&63;}
 static void flush(u8 n){while(n--&&qh!=qt){SMS_setAddr(qa[qh]);SMS_setTile(qv[qh]);qh=(qh+1)&63;}}
 static u8 vb;
 static void vsync(void){
- u8 a,c=0,n,lag=vcount_-vb;if(game_state==4){livef++;if(lag)lagn++;if(lag>maxlag)maxlag=lag;}
- SMS_waitForVBlank();vb=vcount_;vram_busy=1;
+ u8 a,c=0,n,lag=vcount_-vb,room;
+ /* A little late is not a lost frame: if the beam is still in the blanking period, carry on at once and upload less.
+    The V counter runs 192-218, then 213-255. */
+ room=9;
+ {u8 v=SMS_getVCount();
+  if(!lag||v<192||v>244){SMS_waitForVBlank();lag=lag&&1;}
+  else{if(v<213)room=(u8)(248-v)>>2;else room=v<224?6:v<230?4:0;room=room>3?room-3:0;if(room>9)room=9;lag=0;}
+ }
+ vb=vcount_;vram_busy=1;
  sat_copy();
  if(game_state>=3&&game_state<=5){
   if(cam_go)memcpy(sh_now,sh_next,8);
   a=0;if(shake){shake--;a=(shake&2)?2:0;}
   hs_now=a-(u8)bscroll;SMS_setBGScrollX(hs_now);
  }
+ if(game_state==4){livef++;if(lag){lagn++;maxlag=lag;}}
  fcount++;
  a=(f[1].loading&&!f[0].loading)||(!f[0].loading&&f[1].st==ATTACK);
  if(!f[a].loading)a^=1;
- if(cam_go)pump(a,a?3:4,1);else pump(a,a?5:8,1);
+ n=cam_go?(a?3:4):(a?5:8);if(a)room>>=1;if(n>room)n=room;if(n)pump(a,n,1);
  if(game_state>=3&&game_state<=5){
   if(cam_go){c=1;cam_go=0;
    for(n=0;n<cbn;n++)put_col(n);
-   SMS_mapROMBank(fl_bank);floor_blit();
-   flush(6);
+   floor_draw();
+   if(!past(100))flush(6);
   }else{
    n=0;
    if(gl_src){SMS_mapROMBank(GLYPH_BANK);up_src=gl_src;SMS_setAddr(gl_dst);tile_blit();tile_blit2();gl_src=0;n=9;}
-   flush(12);
+   if(!past(90))flush(12);
+   vram_done();                      /* cam_plan raises the flag only around its own tile writes */
    if(!cam_lock)n=cam_plan();
-   if(!cam_go)pump(a,3,0);
+   if(!cam_go&&!past(92)){vram_busy=1;pump(a,3,0);}
   }
-  if(SMS_getVCount()>=63)SMS_setLineCounter(7);
+  vram_done();
  }else{pump(a,4,0);pump(a^1,3,0);}
  vram_busy=0;
  pads();
 }
+#pragma save
+#pragma opt_code_size
 /* ---------- text ---------- */
 static u8 chr(char c){
  if(c>='A'&&c<='Z')return c-'A'+1;if(c>='0'&&c<='9')return c-'0'+27;
@@ -707,6 +836,8 @@ static u8 chr(char c){
 static void text(u8 x,u8 y,const char*s){SMS_setNextTileatXY(x,y);while(*s)SMS_setTile(chr(*s++));}
 static u8 slen(const char*s){u8 n=0;while(*s++)n++;return n;}
 static void ctext(u8 y,const char*s){text(16-(slen(s)>>1),y,s);}
+static void page(const u8*q){u8 x,y;SMS_mapROMBank(TEXT_BANK);
+ while((x=*q)!=0xFE){y=q[1];q+=2;if(x==0xFF)x=16-(slen((const char*)q)>>1);text(x,y,(const char*)q);while(*q++);}}
 static void blank(u8 x,u8 y,u8 n){SMS_setNextTileatXY(x,y);while(n--)SMS_setTile(0);}
 
 static void clear(void){
@@ -742,6 +873,8 @@ static void hud(void){
  text(1,1,names[f[0].ch]);text(31-slen(names[f[1].ch]),1,names[f[1].ch]);hud_time();flush(63);
 }
 static u8 ban_x,ban_n;
+static void banner(const char*s);
+static void put_hud(const char*s){u8 i;for(i=1;i<31;i++)mq(i,1,*s?chr(*s++):0);}
 static void banner(const char*s){
  u8 n=slen(s),i,j,k,used=0,t;char seen[6];
  cam_lock=1;while(cam_go)vsync();
@@ -765,11 +898,12 @@ static void unbanner(void){
  cam_lock=0;
 }
 
+#pragma restore
 /* ---------- fight logic ---------- */
 static void set(Fighter*p,u8 s){p->st=s;p->tm=0;p->step=0;p->done=0;p->buf=0;p->v=0;p->low=0;p->ut=p->dt=0;}
 static void attack(Fighter*p,u8 m){
  set(p,ATTACK);p->mv=m==M_SIG?M_SIG+p->ch:m;p->low=(m==M_SWEEP||m==M_UPPER);
- sfx(m==M_SIG?SFX_CHARGE:SFX_SWING);
+ sfx(m==M_SIG?SFX_CHARGE:m==M_THROW?SFX_MOVE:SFX_SWING);
 }
 static void spark(Fighter*q,s8 o,u8 h,u8 t){skx=q->sx+(q->face?-o:o);sky_=q->sy-h-8;sktype=t;skt=10;}
 #define near_() near_px
@@ -778,18 +912,29 @@ static void damage(Fighter*q,Fighter*p,u8 d){
  if(q->jug)v=(v+1)>>1;
  if(cpu2&&p==&f[1])v=skill==0?(v*3)>>2:v;
  if(!v)v=1;
+ if(p->combo>1)p->cdmg+=(u8)v;else p->cdmg=(u8)v;
  q->hp=q->hp>v?q->hp-(u8)v:0;
+ if(mode==TRAINING&&q->hp<12)q->hp=12;
 }
-static void check_hit(u8 i){
- Fighter*p=i?&f[1]:&f[0],*q=i?&f[0]:&f[1];const Move*m;static s16 d,dx,dz,lat;static u8 back,h,g,fl;static s8 c,s;
- if(p->st!=ATTACK||p->done)return;m=&moves[p->mv];if(p->step!=m->act)return;
+/* a throw connects only on a standing, grounded, unguarded-or-not opponent right in front; crouching ducks it */
+static void try_grab(Fighter*p,Fighter*q){
+ if(near_px>36||q->y||q->low||q->inv||(q->st>GUARD&&q->st!=DASHF&&q->st!=DASHB)||q->st==JUMP)return;
+ p->done=1;set(p,GRAB);set(q,HELD);q->tech=0;q->face=p->face^1;q->h=p->h+128;sfx(SFX_GRAB);
+}
+#pragma save
+#pragma opt_code_size
+#define p (&me)
+static void hit_me(u8 i){
+ static Fighter*q;static const Move*m;static s16 d,dx,dz,lat;static u8 back,h,g,fl;static s8 c,s;
+ q=i?&f[0]:&f[1];m=&moves[p->mv];if(p->step!=m->act)return;
  if(p->tm<2&&p->mv!=M_AKICK)return;                   /* let the pose land on screen first */
- if(q->inv||q->st==DOWN||q->st==GETUP||q->st==WIN)return;
+ if(q->inv||q->st==DOWN||q->st==GETUP||q->st>=WIN)return;
  /* true 3D test: how far along my line of attack, and how far off it */
  if(near_px>100)return;dx=PX(q->x)-PX(p->x);dz=PX(q->z)-PX(p->z);c=CS(p->h);s=SN(p->h);
  d=P7(smul((s8)dx,c)+smul((s8)dz,s));lat=P7(smul((s8)dz,c)-smul((s8)dx,s));if(lat<0)lat=-lat;
  if(d<-6||d>m->reach+stats[p->ch].reach+9)return;
  if(lat>((m->fl&F_TRACK)?44:12))return;
+ if(p->mv==M_THROW){if(lat<=14)try_grab(p,q);return;}
  h=(u8)(q->y>>4);
  if(q->st==FALL){if(h>58||q->jug>4)return;}
  else if(q->y>0){if(m->lvl==LOW||h>40)return;}
@@ -799,13 +944,15 @@ static void check_hit(u8 i){
  {s8 e=q->h+128-p->h;fl=e>40||e<-40;}                 /* caught from the side or behind */
  back=!fl&&q->held&(q->face?R:L);
  g=back&&q->y==0&&(q->st<=CROUCH||q->st==GUARD)&&q->st!=JUMP&&!(q->low?m->lvl==MID:m->lvl==LOW);
+ if(g&&m->fl&F_CRUSH){  /* guard break: no damage to speak of, but wide open */
+  set(q,HIT);q->step=1;q->stun=38;q->v=20;q->va=p->h;if(q->hp>3)q->hp-=2;hitstop=8;shake=8;sfx(SFX_CRUSH);spark(q,10,44,1);p->combo=0;q->hitby=2;return;}
  if(g){ h=q->low;set(q,GUARD);q->low=h;q->stun=10+(m->fl&F_HEAVY?6:0);q->v=22;q->va=p->h;hitstop=4;sfx(SFX_BLOCK);
   spark(q,14,h?26:44,1);
   if(m->fl&F_CHIP&&q->hp>2)q->hp-=2;
   move(p,-48,p->h);q->hitby=1;return;}
+ p->combo=(q->st==HIT||q->st==FALL)?p->combo+1:1;if(p->combo>1)p->cshow=70;
  damage(q,p,m->dmg+((fl||q->st==ATTACK)?m->dmg>>2:0));     /* counter hit bonus */
- p->combo=(q->st==HIT||q->st==FALL)?p->combo+1:1;
- spark(q,6,q->st==FALL?h+14:m->lvl==LOW?12:m->lvl==HIGH?56:42,0);
+  spark(q,6,q->st==FALL?h+14:m->lvl==LOW?12:m->lvl==HIGH?56:42,0);
  sfx(m->fl&F_HEAVY?SFX_HEAVY:SFX_HIT);hitstop=m->fl&F_HEAVY?9:5;if(m->fl&F_HEAVY)shake=8;
  q->hitby=2;q->face=p->face^1;q->va=p->h;q->wall=0;q->h=p->h+128;
  if(q->st==FALL||q->y>0){u8 j=q->jug+1;set(q,FALL);q->jug=j;q->vy=m->fl&F_LAUNCH?46:44-j*5;q->v=14;}
@@ -813,13 +960,23 @@ static void check_hit(u8 i){
  else if(m->fl&F_KNOCK){set(q,FALL);q->jug=3;q->vy=m->lvl==LOW?26:38;q->v=(m->push>>1)+8;}
  else{set(q,HIT);q->step=m->lvl!=HIGH;q->stun=m->stun;q->v=m->push;}
 }
-static void think_player(u8 i){
- Fighter*p=i?&f[1]:&f[0];static Fighter*q;static u8 k,e,fw,bk,tap;static const Stat*s;static const Move*m;
+#undef p
+#pragma restore
+static void check_hit(u8 i){if(i?f[1].st!=ATTACK||f[1].done:f[0].st!=ATTACK||f[0].done)return;load_me(i);hit_me(i);store_me();}
+/* how far this fighter is turned towards the camera: 0 = side on, 64 = facing it, negative = away */
+static s8 facing(Fighter*p){return p->face?ang+128-p->h:p->h-ang;}
+static const u8 walk8[8]={4,46,5,47,6,48,7,49};
+static u8 idle_view(Fighter*p){s8 t=facing(p);u8 k=(p->anim>>3)&3;
+ if(t>13)return 65+(k>>1);if(t<-13)return 67+(k>>1);return k;}
+static u8 win_view(Fighter*p){s8 t=facing(p);if(p->tm<25)return 44;if(t<8)return 45;t=(t+8)>>4;return 68+(t>6?6:t);}
+#define p (&me)
+static void think_me(u8 i){
+ static Fighter*q;static u8 k,e,fw,bk,tap;static const Stat*s;static const Move*m;
  q=i?&f[0]:&f[1];k=p->held;e=p->press;tap=0;s=&stats[p->ch];if(p->face){fw=L;bk=R;}else{fw=R;bk=L;}
  if(p->tapt)p->tapt--;
  if(e&(L|R)){u8 t=e&(L|R);if(p->tapt&&p->tapk==t){tap=t;p->tapt=0;}else{p->tapk=t;p->tapt=14;}}
  p->tm++;p->anim++;
- if(p->inv)p->inv--;
+ if(p->inv)p->inv--;if(p->tech)p->tech--;
  switch(p->st){
  case GUARD:
   p->want=p->low?12:11;move(p,p->v,p->va);p->v-=(p->v+7)>>3;
@@ -828,21 +985,37 @@ static void think_player(u8 i){
   p->want=30+p->step;move(p,p->v,p->va);p->v-=(p->v+7)>>3;
   if(p->tm>=p->stun)set(p,IDLE);break;
  case FALL:
-  move(p,p->v,p->va);p->y+=p->vy;p->vy-=3;p->want=p->vy>4?32:33;
-  if(p->y<=0){p->y=0;if(p->vy<-40&&p->step==0&&p->jug<3){p->step=1;p->vy=20;shake=4;sfx(SFX_BLOCK);p->jug=5;}else{set(p,DOWN);p->jug=0;}}break;
+  move(p,p->v,p->va);p->y+=p->vy;p->vy-=3;p->want=p->step?55:p->vy>14?32:p->vy>-18?54:33;
+  if(e&(B1|B2)&&!p->tech)p->tech=26;      /* one try per fall: 26..14 counts, then a lockout */
+  if(p->y<=0){p->y=0;if(p->vy<-40&&p->step==0&&p->jug<3){p->step=1;p->vy=20;shake=4;sfx(SFX_BLOCK);p->jug=5;}else if(p->hp&&p->tech>13){set(p,TECH);p->jug=0;p->inv=22;sfx(SFX_TECH);}
+  else{set(p,DOWN);p->jug=0;}}break;
+ case TECH:   /* quick recovery: roll back out of trouble */
+  p->want=p->tm<7?63:p->tm<14?64:8;if(p->tm<15)move(p,-44,p->h);if(p->tm>18)set(p,IDLE);break;
+ case GRAB:
+  p->want=p->tm<14?57:p->tm<26?58:59;
+  if(p->tm==26){u8 b=p->ch==0||p->ch==2||p->ch==5;  /* the big ones throw over the shoulder */
+   q->face=b?p->face:p->face^1;set(q,FALL);q->va=b?p->h+128:p->h;q->v=b?34:30;q->vy=34;q->y=16*16;q->wall=0;q->tech=0;q->h=q->va+128;
+   p->combo=1;damage(q,p,17);q->jug=3;sfx(SFX_HEAVY);shake=10;hitstop=6;}
+  if(p->tm>46)set(p,IDLE);break;
+ case HELD:
+  p->want=31;move(p,near_px>24?12:near_px<20?-12:0,q->h+128);
+  if(p->tm>14)p->y=p->tm<27?(p->tm-14)<<4:p->y;
+  if(p->tm<15&&e&(B1|B2)){  /* escape */
+   set(p,HIT);p->stun=12;p->v=30;p->va=q->h;set(q,HIT);q->stun=12;q->v=30;q->va=q->h+128;p->y=0;sfx(SFX_BLOCK);spark(p,12,46,1);break;}
+  if(q->st!=GRAB){p->y=0;set(p,IDLE);}break;
  case DOWN:
   p->want=34;if(p->hp&&(p->tm>38||(p->tm>14&&(e&(U|B1|B2))))){set(p,GETUP);}break;
  case GETUP:
-  p->want=p->tm<10?35:8;if(p->tm>18){set(p,IDLE);p->inv=10;}break;
+  p->want=p->tm<6?56:p->tm<13?35:8;if(p->tm>18){set(p,IDLE);p->inv=10;}break;
  case SIDE:   /* circle the opponent, always turning to face them; keep holding to keep walking */
   p->h=axis_+(i?128:0);p->face=p->sx>q->sx;
   move(p,p->tm<14?36:24,p->h+p->sdir);
-  p->want=(p->anim&8?36:37)+((p->sdir==64)==(p->face==0)?0:2);
+  p->want=(p->anim&8?36:37)+((p->sdir==64)==(p->face==0)?2:0);
   if(e&(B1|B2)&&p->tm>5)goto neutral;
   if(p->tm>=15&&!(k&(U|D)))set(p,IDLE);
   if(p->tm>200)p->tm=20;break;
  case DASHF:case DASHB:
-  p->h=axis_+(i?128:0);move(p,p->st==DASHF?44:-44,p->h);p->want=4+((p->tm>>2)&3);
+  p->h=axis_+(i?128:0);move(p,p->st==DASHF?44:-44,p->h);p->want=walk8[(p->tm>>1)&7];
   if(p->st==DASHF&&e&(B1|B2))goto neutral;
   if(p->tm>(p->st==DASHF?14:10))set(p,IDLE);break;
  case JUMP:
@@ -854,26 +1027,25 @@ static void think_player(u8 i){
   if(e&B1)p->buf=1;else if(e&B2)p->buf=2;
   if(p->mv==M_AKICK){p->want=29;move(p,p->v,p->va);p->y+=p->vy;p->vy-=4;if(p->y<=0){p->y=0;set(p,IDLE);}break;}
   if(e==0||p->tm>3||p->step){}
-  else if((k&(B1|B2))==(B1|B2)&&p->mv<M_SIG){attack(p,M_SIG);break;}
+  else if((k&(B1|B2))==(B1|B2)&&p->mv<M_THROW){attack(p,k&fw&&!(k&D)?M_THROW:M_SIG);p->str=3;break;}
   p->want=m->fr[p->step];
   if(p->step<=m->act&&p->step+1>=m->act&&!p->done)move(p,m->lunge,p->h);
   if(p->tm>=m->du[p->step]){
    p->tm=0;p->step++;
    if(p->step==m->act&&p->mv>=M_SIG)sfx(SFX_SWING);
-   if(p->step>m->act&&p->buf){
-    if(p->mv==M_JAB){attack(p,p->buf==1?M_CROSS:M_THRUST);break;}
-    if(p->mv==M_CROSS){attack(p,p->buf==1?M_HEAVY:M_ROUND);break;}
-   }
+   if(p->step>m->act&&p->buf&&p->str<3){const Chain*c=chains[p->ch];u8 n=6;
+    for(;n;n--,c++)if(c->from==p->mv&&c->btn==p->buf){u8 s=p->str+1;attack(p,c->to);p->str=s;break;}
+    if(n)break;}
    if(p->step>=m->n){set(p,IDLE);}
   }break;
- case WIN:p->want=44+(p->tm>24);if(p->tm>60)p->tm=60;break;
+ case WIN:p->want=win_view(p);if(p->tm>60)p->tm=60;break;
  default:
  neutral:
-  p->jug=0;
+  p->jug=0;p->str=0;
   p->h=axis_+(i?128:0);p->face=p->sx==q->sx?i:p->sx>q->sx;fw=p->face?L:R;bk=p->face?R:L;
-  if((k&(B1|B2))==(B1|B2)&&e&(B1|B2)){attack(p,M_SIG);break;}
+  if((k&(B1|B2))==(B1|B2)&&e&(B1|B2)){attack(p,k&fw&&!(k&D)?M_THROW:M_SIG);p->str=3;break;}
   if(e&B1){attack(p,k&D?M_UPPER:k&fw?M_HEAVY:M_JAB);break;}
-  if(e&B2){attack(p,k&D?M_SWEEP:k&fw?M_THRUST:M_ROUND);break;}
+  if(e&B2){attack(p,k&D?M_SWEEP:k&fw?M_THRUST:k&bk?M_BREAK:M_ROUND);break;}
   /* tap up = step into the screen, tap down = step out of it, hold up = jump, hold down = crouch */
   if(e&U&&!(k&(L|R))){p->ut=1;}
   else if(p->ut){if(!(k&U)){set(p,SIDE);p->sdir=p->face?64:-64;sfx(SFX_MOVE);p->want=38;break;}if(++p->ut>7){p->ut=0;e|=U;k|=U;goto leap;}}
@@ -888,20 +1060,23 @@ static void think_player(u8 i){
   p->low=0;
   if(k&bk){
    if(q->st==ATTACK&&near_()<76){p->st=IDLE;p->want=11;break;}
-   p->st=WALKB;move(p,-s->back,p->h);p->want=7-((p->anim>>3)&3);}
-  else if(k&fw){p->st=WALKF;move(p,s->walk,p->h);p->want=4+((p->anim>>3)&3);}
-  else{p->st=IDLE;p->want=(p->anim>>3)&3;}
+   p->st=WALKB;move(p,-s->back,p->h);p->want=walk8[7-((p->anim>>2)&7)];}
+  else if(k&fw){p->st=WALKF;move(p,s->walk,p->h);p->want=walk8[(p->anim>>2)&7];}
+  else{p->st=IDLE;p->want=idle_view(p);}
  }
 }
+#undef p
+static void think_player(u8 i){load_me(i);think_me(i);store_me();}
 #define RING 112
-static void bearings(void){static s16 dx,dz;dx=PX(f[1].x)-PX(f[0].x);dz=PX(f[1].z)-PX(f[0].z);
+static void bearings(void){static s16 dx,dz,ox,oz;dx=PX(f[1].x)-PX(f[0].x);dz=PX(f[1].z)-PX(f[0].z);
+ if(dx==ox&&dz==oz)return;ox=dx;oz=dz;
  if(dx>127||dx<-127||dz>127||dz<-127){dx>>=1;dz>>=1;near_px=hyp8((s8)dx,(s8)dz);near_px=near_px>125?250:near_px<<1;}
  else near_px=hyp8((s8)dx,(s8)dz);
  if(near_px>1)axis_=atan8(dz,dx);}
 static void separate(void){
  u8 i;s16 r;
  bearings();
- if(near_px<22&&f[0].y<400&&f[1].y<400&&f[0].st!=DOWN&&f[1].st!=DOWN){r=(22-near_px)<<3;if(r>24)r=24;move(&f[0],-r,axis_);move(&f[1],r,axis_);}
+ if(near_px<22&&f[0].st<HELD&&f[1].st<HELD&&f[0].y<400&&f[1].y<400&&f[0].st!=DOWN&&f[1].st!=DOWN){r=(22-near_px)<<3;if(r>24)r=24;move(&f[0],-r,axis_);move(&f[1],r,axis_);}
  if(near_px>186){r=(near_px-186)<<3;if(r>40)r=40;move(&f[0],r,axis_);move(&f[1],-r,axis_);}
  i=fcount&1;{Fighter*p=&f[i];u8 q=hyp8(PX(p->x),PX(p->z));
   if(q>RING){q-=RING;r=q>7?127:q<<4;move(p,r,atan8(-p->z,-p->x));
@@ -915,32 +1090,40 @@ u8 ai_circ;
 static const u8 blk[3]={70,130,200},slowt[3]={34,20,9};
 static void ai(void){
  Fighter*p=&f[1],*q=&f[0];u8 fw=p->face?L:R,bk=p->face?R:L,d=near_(),r,k,lv;
- lv=blk[skill]+ladder*8;if(lv<blk[skill])lv=250;
+ const Style*z=&styles[p->ch];
+ lv=((u16)blk[skill]*(128+(z->guard>>1)))>>8;lv+=ladder*8;if(lv>250)lv=250;
  p->press=0;
+ if(p->st==HELD){if(p->tm==9&&rnd()<(lv>>1))p->press=B1;p->held=0;return;}
+ if(p->st==FALL){if(p->y<400&&p->vy<0&&!p->tech&&(rnd()&15)==0&&rnd()<lv)p->press=B1;p->held=0;return;}
  /* react to an incoming attack once */
  if(q->st==ATTACK){
   if(!ai_seen){ai_seen=1;
    if(d<74&&rnd()<lv){u8 l=moves[q->mv].lvl;ai_qn=0;
     r=rnd();
-    if(r<60&&l!=LOW&&!(moves[q->mv].fl&F_TRACK)){ai_push(r&1?D:U);ai_t=20;ai_hold=0;ai_circ=0;}
+    if(r<z->side&&l!=LOW&&!(moves[q->mv].fl&F_TRACK)){ai_push(r&1?D:U);ai_t=20;ai_hold=0;ai_circ=0;}
     else{ai_hold=bk|((l==LOW)||(l==HIGH&&r<80)?D:0);ai_t=26;}
    }}
  }else{if(ai_seen&&p->hitby==1&&rnd()<lv){ai_qn=0;ai_t=0;ai_push(rnd()&1?B1:D|B1);ai_push(B1);}ai_seen=0;p->hitby=0;}
  /* juggle follow-ups */
- if(q->st==FALL&&d<52&&q->jug<3&&p->st<=WALKB&&!ai_qn&&rnd()<(lv>>1)){ai_push(B1);ai_push(rnd()&1?B1:B2);ai_hold=0;ai_t=10;}
+ if(q->st==FALL&&d<52&&q->jug<3&&p->st<=WALKB&&!ai_qn&&(fcount&3)==0&&rnd()<lv){ai_push(B1);ai_push(rnd()&1?B1:B2);ai_hold=0;ai_t=10;}
  if(ai_t)ai_t--;
  else{
   r=rnd();ai_hold=0;ai_t=slowt[skill]+(rnd()&15);
-  if(ladder>3&&ai_t>8)ai_t-=6;
+  if(ai_t>z->pace)ai_t-=z->pace;if(ladder>3&&ai_t>8)ai_t-=6;
   if(q->st==DOWN||q->st==GETUP){ai_hold=r<120?bk:0;ai_t=14;}
-  else if(d>90){ai_hold=fw;if(r<60){p->tapk=fw;p->tapt=14;ai_push(fw);}else if(r<80)ai_push(U|fw);}
+  else if(d>90){if(rnd()<z->press||r<90)ai_hold=fw;else if(r<150)ai_hold=0;
+   if(r<60){p->tapk=fw;p->tapt=14;ai_push(fw);}else if(rnd()<z->jump>>1)ai_push(U|fw);}
+  else if(rnd()<z->side>>1){ai_push(r&1?D:U);ai_circ=r<150?(r&1?D:U):0;ai_t=24+(r>>3);}
   else if(d>50){
-   if(r<34){ai_push(r&1?D:U);ai_circ=r<20?(r&1?D:U):0;ai_t=30+(r<<1);}else if(r<80)ai_hold=fw;else if(r<120)ai_push(fw|B2);else if(r<150)ai_push(B2);else if(r<172)ai_push(B1|B2);
-   else if(r<196){ai_push(U|fw);ai_push(B2);}else if(r<225){ai_hold=bk;}else ai_push(D|B2);}
-  else{
-   if(r<70){ai_push(B1);ai_push(B1);if(r<40)ai_push(r&1?B1:B2);}
-   else if(r<108)ai_push(D|B2);else if(r<140)ai_push(D|B1);else if(r<170)ai_push(fw|B1);
-   else if(r<188)ai_push(B1|B2);else if(r<210)ai_push(B2);else ai_hold=bk;}
+   if(rnd()<z->jump>>1){ai_push(U|fw);ai_push(B2);}
+   else if(rnd()<z->press>>1)ai_hold=fw;
+   else if(r<60)ai_push(fw|B2);else if(r<100)ai_push(B2);else if(r<130)ai_push(B1|B2);else if(r<160)ai_push(D|B2);else if(r<205)ai_hold=bk;else ai_hold=fw;}
+  else{u8 g=q->st==GUARD||(q->held&(q->face?R:L));   /* a turtle gets grabbed or cracked open */
+   if(rnd()<(g?z->grab:z->grab>>2)&&d<38)ai_push(fw|B1|B2);
+   else if(g&&rnd()<z->crush)ai_push(bk|B2);
+   else if(rnd()<z->press||r<80){ /* one of this fighter's own strings */
+    ai_push(r&64?D|B2:B1);ai_push(r&1?B1:B2);if(r&2)ai_push(r&4?B1:B2);if(r&8)ai_push(r&16?B1:B2);}
+   else if(r<120)ai_push(D|B1);else if(r<150)ai_push(fw|B1);else if(r<166)ai_push(B1|B2);else ai_hold=bk;}
  }
  k=ai_hold;if(p->st==SIDE)k=ai_t>4?ai_circ:0;
  if(ai_qt)ai_qt--;
@@ -951,14 +1134,35 @@ static void ai(void){
  p->held=k;
 }
 
+#pragma save
+#pragma opt_code_size
+u8 dummy;   /* training partner: stand, crouch, guard, fight */
+static void train(void){Fighter*p=&f[1];
+ if(dummy==3){ai();return;}
+ p->press=0;p->held=dummy==1?D:dummy==2?(p->face?R:L)|(f[0].st==ATTACK&&moves[f[0].mv].lvl==LOW?D:0):0;
+}
+static void bearings(void);
 static void face_off(void){
  u8 i;for(i=0;i<2;i++){Fighter*p=&f[i];u8 w=p->wins,c=p->ch;s8 b=p->buf_on;
   memset(p,0,sizeof(Fighter));p->wins=w;p->ch=c;p->buf_on=b;p->shown=0xFF;
   p->x=i?46*16:-46*16;p->face=i;p->h=i?128:0;p->sx=i?174:82;p->sy=GROUND;p->hp=104;p->hpd=104;p->anim=i*13;}
  timer=60;ttick=0;hitstop=shake=0;axis_=0;near_px=92;cam_spin=0;cam_lock=0;focus=2;ban_n=0;pan=0;ai_circ=0;ai_qn=ai_t=ai_seen=ai_hold=0;
 }
+#pragma restore
+static void num(u8 x,u8 y,u8 v){if(v>99){mq(x,y,28);v-=100;if(v>99)v=99;}else mq(x,y,0);mq(x+1,y,27+v/10);mq(x+2,y,27+v%10);}
 static void hud_tick(void){
- u8 i;for(i=0;i<2;i++)if(f[i].hpd>f[i].hp){f[i].hpd--;bar(i,f[i].hpd>>3);}
+ static u8 i;static Fighter*p;i=fcount&1;p=&f[i];
+ if(p->hpd!=p->hp){if(p->hpd>p->hp){p->hpd--;bar(i,p->hpd>>3);if(p->hpd>p->hp){p->hpd--;bar(i,p->hpd>>3);}}
+  else{p->hpd++;bar(i,(p->hpd-1)>>3);}}
+ if(p->cshow){u8 x=i?21:7;
+  if(p->cshow==70){mq(x,1,27+(p->combo>9?9:p->combo));mq(x+1,1,8);mq(x+2,1,9);mq(x+3,1,20);}
+  if(p->cshow<4){mq(x,1,0);mq(x+1,1,0);mq(x+2,1,0);mq(x+3,1,0);p->cshow=1;}
+  p->cshow=p->cshow>2?p->cshow-2:0;}
+ if(mode==TRAINING&&!i){ /* total damage of the last string, and health creeps back */
+  static u8 sd,rest;if(sd!=p->cdmg){sd=p->cdmg;num(21,1,sd);}
+  if(f[1].st==HIT||f[1].st==FALL||f[1].st==DOWN||f[0].st==HIT||f[0].st==FALL)rest=0;else if(rest<30)rest++;
+  if(rest>=30){for(i=0;i<2;i++)if(f[i].hp<104)f[i].hp++;}
+ }
 }
 static void world(u8 live){
  u8 i;
@@ -966,8 +1170,8 @@ static void world(u8 live){
   /* buffer presses made during hit-stop so strings feel responsive */
   for(i=0;i<2;i++)if(live&&!(i&&cpu2)&&f[i].st==ATTACK){if(pp[i]&B1)f[i].buf=1;else if(pp[i]&B2)f[i].buf=2;}
   return;}
- for(i=0;i<2;i++){f[i].held=live?pk[i]:0;f[i].press=live?pp[i]:0;}
- if(live&&cpu2)ai();
+ if(live){f[0].held=pk[0];f[0].press=pp[0];f[1].held=pk[1];f[1].press=pp[1];}else f[0].held=f[0].press=f[1].held=f[1].press=0;
+ if(live&&cpu2){if(mode==TRAINING)train();else ai();}
  think_player(0);think_player(1);
  separate();
  if(fcount&1){check_hit(0);check_hit(1);}else{check_hit(1);check_hit(0);}
@@ -975,11 +1179,13 @@ static void world(u8 live){
 static void tick(u8 live){vsync();world(live);hud_tick();build();}
 static void ticks(u8 n){while(n--)tick(0);}
 
+#pragma save
+#pragma opt_code_size
 /* every round opens a quarter turn away and the camera swings round to the fighters */
 static void place_cam(u8 side){
  u8 j;u16 b;camA=1920*17+(side?-420:420);set_ang();b=camA-128;camcol=b>>3;bscroll=b;
- for(j=1;j<=32;j++){load_col(camcol+j,0);put_col(0);}
- floor_plan();memcpy(sh_now,sh_next,8);SMS_mapROMBank(fl_bank);floor_blit();cam_go=0;
+ for(j=1;j<=32;j++){while(load_col(camcol+j,0)==0xFF);put_col(0);}
+ floor_plan();memcpy(sh_now,sh_next,8);floor_draw();cam_go=0;
 }
 static void go_live(u8 side){
  face_off();place_cam(side);game_state=3;stream_all();hud();build();stream_all();SMS_waitForVBlank();sat_copy();SMS_setBGScrollX((u8)(-(u8)bscroll));
@@ -993,120 +1199,168 @@ static void enter_stage(void){
  sprite_pal();go_live(0);
 }
 static void reset_round(void){SMS_displayOff();SMS_disableLineInterrupt();split_on=0;go_live(round_no&1);}
-static void do_pause(void){
- mute=1;PSGSilenceChannels();banner("PAUSE");SMS_resetPauseRequest();
- while(!SMS_queryPauseRequested()){vsync();build();}
- SMS_resetPauseRequest();unbanner();PSGRestoreVolumes();mute=0;vb=vcount_;
+#pragma restore
+#pragma save
+#pragma opt_code_size
+static const char*const dtxt[4]={"DUMMY- STANDS","DUMMY- CROUCHES","DUMMY- GUARDS","DUMMY- FIGHTS"};
+static void hud_names(void){
+ u8 i,j;const char*s;put_hud("");
+ for(i=0;i<2;i++){s=names[f[i].ch];j=i?31-slen(s):1;while(*s)mq(j++,1,chr(*s++));
+  for(j=0;j<2;j++)mq(i?18+j:13-j,1,BAR_TILE+10+(f[i].wins>j));}
+}
+/* 1 carries on, up leaves the match; in training 2 changes what the partner does. Returns 1 to quit. */
+static u8 do_pause(void){
+ u8 q=0;
+ mute=1;PSGSilenceChannels();banner("PAUSE");put_hud(mode==TRAINING?"1 GO    2 PARTNER    UP QUIT":"1 GO                UP QUIT");SMS_resetPauseRequest();
+ for(;;){vsync();build();
+  if(SMS_queryPauseRequested()||(pp[0]&B1)||(cpu2==0&&pp[1]&B1))break;
+  if(pp[0]&U){q=1;break;}
+  if(mode==TRAINING&&pp[0]&B2){dummy=(dummy+1)&3;put_hud(dtxt[dummy]);}}
+ SMS_resetPauseRequest();for(;qh!=qt;){vsync();build();}
+ unbanner();hud_names();PSGRestoreVolumes();mute=0;vb=vcount_;return q;
 }
 static const char*const rtxt[3]={"ROUND 1","ROUND 2","ROUND 3"};
-/* returns winning side */
-static u8 fight(void){
- u8 i,w,perfect;static void*const tune[6]={MUS_FIGHT2,MUS_FIGHT3,MUS_FIGHT1,MUS_FIGHT2,MUS_FIGHT3,MUS_BOSS};
+/* one match to `goal` rounds. returns winning side, 255 if abandoned */
+static u8 fight(u8 goal){
+ u8 i,w,perfect;static void*const tune[6]={MUS_FIGHT2,MUS_FIGHT4,MUS_FIGHT5,MUS_FIGHT1,MUS_FIGHT3,MUS_BOSS};
  f[0].wins=f[1].wins=0;round_no=0;
  enter_stage();music(tune[stage_no]);
  for(;;){
-  game_state=3;ticks(76);banner(round_no<2?rtxt[round_no]:rtxt[2]);ticks(50);unbanner();banner("FIGHT!");sfx(SFX_BELL);ticks(28);unbanner();
+  game_state=3;
+  if(mode==SURVIVAL&&hp_carry<104){f[0].hp=hp_carry;}
+  if(!round_no)for(i=0;i<2;i++)set(&f[i],WIN);            /* both show off while the camera swings in */
+  ticks(76);for(i=0;i<2;i++)set(&f[i],IDLE);
+  if(mode!=TRAINING){banner(goal<2?"READY":round_no<2?rtxt[round_no]:rtxt[2]);ticks(40);unbanner();banner("FIGHT!");for(;qh!=qt;){vsync();build();}
+   vox(VOX_FIGHT_BANK,VOX_FIGHT,VOX_FIGHT_N);vb=vcount_;ticks(8);unbanner();}
   vb=vcount_;game_state=4;SMS_resetPauseRequest();
   while(f[0].hp&&f[1].hp&&timer){
    tick(1);
-   if(++ttick>=60){ttick=0;timer--;hud_time();}
-   if(SMS_queryPauseRequested())do_pause();
+   if(mode==TIMEATK)ta_frames++;
+   if(mode!=TRAINING&&++ttick>=60){ttick=0;timer--;hud_time();}
+   if(SMS_queryPauseRequested()&&do_pause())return 255;
   }
   game_state=5;
   if(!f[0].hp||!f[1].hp){sfx(SFX_KO);shake=14;
    cam_spin=3;for(i=0;i<40;i++){tick(0);vsync();build();}cam_spin=0;       /* slow motion */
-   banner("K.O.");}
+   banner("K.O.");for(;qh!=qt;){vsync();build();}
+   vox(VOX_KO_BANK,VOX_KO,VOX_KO_N);vb=vcount_;}
   else banner("TIME UP");
   w=f[0].hp>f[1].hp?0:f[1].hp>f[0].hp?1:2;
-  ticks(50);unbanner();
-  if(w<2){perfect=f[w].hp==104;f[w].wins++;
+  ticks(40);unbanner();
+  if(w<2){perfect=f[w].hp==104;f[w].wins++;hp_carry=f[0].hp;
    for(i=0;i<60&&(f[w].y||f[w].st>CROUCH);i++)tick(0);
    set(&f[w],WIN);for(i=0;i<2;i++)mq(w?18+i:13-i,1,BAR_TILE+10+(f[w].wins>i));
-   if(perfect){banner("PERFECT");ticks(50);unbanner();}
-   focus=w;cam_spin=w?-5:5;ticks(perfect?90:130);cam_spin=0;
-   if(f[w].wins>=2)return w;
-  }else{banner("DRAW");ticks(80);unbanner();if(round_no>=4)return 1;}
+   if(perfect&&mode!=SURVIVAL){banner("PERFECT");ticks(50);unbanner();}
+   focus=w;cam_spin=w?9:-9;ticks(goal<2?70:120);cam_spin=0;      /* the camera walks round to face the winner */
+   if(f[w].wins>=goal)return w;
+  }else{banner("DRAW");ticks(80);unbanner();if(goal<2||round_no>=4)return 1;}
   round_no++;reset_round();
  }
 }
 
+#pragma restore
 /* ---------- screens ---------- */
+#pragma save
+#pragma opt_code_size
 static void on(void){SMS_displayOn();vb=vcount_;}
 static void idle_vs(void){SMS_waitForVBlank();vb=vcount_;fcount++;pads();}
-static const char*const sk[3]={"EASY  ","NORMAL","HARD  "};
-static void moves_screen(void){
- clear();load_scene(&title_dir[0],1,0,0,0);
- ctext(1,"HOW TO FIGHT");
- text(2,3,"HOLD BACK");text(16,3,"GUARD");text(2,4,"DOWN-BACK");text(16,4,"LOW GUARD");
- text(2,5,"TAP UP/DOWN");text(16,5,"SIDESTEP");text(2,7,"KEEP HOLDING");text(16,7,"CIRCLE");text(2,6,"TAP DIR X2");text(16,6,"DASH");
- text(2,8,"1");text(16,8,"JAB");text(2,9,"FORWARD 1");text(16,9,"HEAVY");text(2,10,"DOWN 1");text(16,10,"LAUNCHER");
- text(2,11,"2");text(16,11,"HIGH KICK");text(2,12,"FORWARD 2");text(16,12,"THRUST KICK");text(2,13,"DOWN 2");text(16,13,"SWEEP");
- text(2,14,"JUMP THEN 1");text(16,14,"DIVE KICK");text(2,15,"1 AND 2");text(16,15,"SIGNATURE");
- text(2,17,"1.1.1");text(16,17,"HEAVY STRING");text(2,18,"1.1.2");text(16,18,"KICK STRING");text(2,19,"1.2");text(16,19,"THRUST STRING");
- text(2,20,"LAUNCH 1.1.2");text(16,20,"JUGGLE");ctext(22,"PUSH 1");
- on();do idle_vs();while(!((pp[0]|pp[1])&(B1|B2)));sfx(SFX_OK);
+static void wait1(void){do idle_vs();while(!((pp[0]|pp[1])&(B1|B2)));sfx(SFX_OK);}
+/* a scene in one of the arenas: the camera circles while captions run in the two fixed rows. 1 = skipped */
+static u8 cinema(u8 st,u8 c0,u8 c1,const u8*cap){
+ u8 i,j,n,t,x,turn=0;char ln[32];
+ stage_no=st;f[0].ch=c0;f[1].ch=c1;f[0].wins=f[1].wins=0;enter_stage();game_state=5;
+ SMS_waitForVBlank();for(i=0;i<32;i++){SMS_setTileatXY(i,0,0);SMS_setTileatXY(i,1,0);}vb=vcount_;
+ if(c1>5){f[0].x=0;axis_=0;}
+ for(i=0;i<2;i++)set(&f[i],c1>5?WIN:IDLE);
+ cam_spin=-3;
+ for(;;){
+  SMS_mapROMBank(TEXT_BANK);if(*cap==0xFE)return 0;
+  for(j=0;j<2;j++){
+   SMS_mapROMBank(TEXT_BANK);for(n=0;(ln[n]=*cap++)!=0;n++);x=16-(n>>1);
+   for(i=1;i<31;i++)mq(i,j,i>=x&&i<x+n?chr(ln[i-x]):0);
+   for(;qh!=qt;){vsync();build();if((pp[0]|pp[1])&(B1|B2))return 1;}
+  }
+  for(t=0;t<200;t++){
+   for(i=0;i<2;i++){Fighter*p=&f[i];p->anim++;p->tm=60;p->want=p->st==WIN?win_view(p):idle_view(p);}
+   vsync();build();
+   if(++turn==(c1>5?150:120)){turn=0;cam_spin=-cam_spin;}
+   if((pp[0]|pp[1])&(B1|B2))return 1;}
+ }
 }
+static void intro(void){
+ music(MUS_STORY);
+ if(cinema(0,0,1,PG_INTRO0))return;if(cinema(2,2,4,PG_INTRO1))return;cinema(5,5,9,PG_INTRO2);
+}
+static const char*const sk[3]={"EASY  ","NORMAL","HARD  "};
+static void info(const u8*pg){clear();SMS_mapROMBank(title_dir[0].bank);SMS_loadBGPalette(title_dir[0].p);page(pg);on();wait1();}
+static void clock_txt(u8 x,u8 y,u16 fr){u16 s=fr/60;u8 m=(u8)(s/60),z=(u8)(s%60);
+ SMS_setNextTileatXY(x,y);SMS_setTile(27+m/10);SMS_setTile(27+m%10);SMS_setTile(39);SMS_setTile(27+z/10);SMS_setTile(27+z%10);}
 static void title(void){
- u8 sel=0,i,m=0;static const char*const it[4]={"ARCADE","VERSUS","SKILL","MOVES"};
+ u8 i,m=0;u16 w;static u8 sel=0;static const char*const it[7]={"ARCADE","VERSUS","SURVIVAL","TIME ATTACK","TRAINING","SKILL","HOW TO"};
 redo:
  f[0].ch=f[1].ch=9;clear();game_state=0;load_scene(&title_dir[0],32,24,0,0);
  if(!m){m=1;music(MUS_TITLE);}
  on();
- for(i=0;;i++){idle_vs();rng+=fcount;if((i&63)==0)ctext(22," PUSH 1 ");if((i&63)==40)blank(12,22,8);if((pp[0]|pp[1])&B1)break;}
+ for(i=0,w=0;;i++){idle_vs();rng+=fcount;if((i&63)==0)ctext(22," PUSH 1 ");if((i&63)==40)blank(12,22,8);if((pp[0]|pp[1])&B1)break;
+  if(++w>900){intro();m=0;goto redo;}}
  sfx(SFX_OK);
- for(i=0;i<6;i++){blank(9,18+i,14);}
+ for(i=0;i<9;i++)blank(8,15+i,17);
  for(;;){
-  for(i=0;i<4;i++){text(10,19+i,sel==i?">":" ");text(11,19+i,it[i]);}text(17,21,sk[skill]);
+  for(i=0;i<7;i++){text(9,16+i,sel==i?">":" ");text(11,16+i,it[i]);}text(18,21,sk[skill]);
   do{idle_vs();rng+=fcount+7;}while(!(pp[0]&(U|D|L|R|B1|B2)));
-  if(pp[0]&U){sel=(sel-1)&3;sfx(SFX_MOVE);}else if(pp[0]&D){sel=(sel+1)&3;sfx(SFX_MOVE);}
-  else if(sel==2){skill=pp[0]&L?(skill?skill-1:2):(skill<2?skill+1:0);sfx(SFX_MOVE);}
-  else if(pp[0]&(B1|B2)){sfx(SFX_OK);if(sel==3){moves_screen();goto redo;}mode=sel;return;}
+  if(pp[0]&U){sel=sel?sel-1:6;sfx(SFX_MOVE);}else if(pp[0]&D){sel=sel<6?sel+1:0;sfx(SFX_MOVE);}
+  else if(sel==5){skill=pp[0]&L?(skill?skill-1:2):(skill<2?skill+1:0);sfx(SFX_MOVE);}
+  else if(pp[0]&(B1|B2)){sfx(SFX_OK);if(sel==6){info(PG_HOW);info(PG_STR);goto redo;}mode=sel;return;}
  }
 }
-static void sel_mark(u8 c0,u8 c1,u8 ok){
+static void sel_mark(u8 c0,u8 c1,u8 ok,u8 two){
  u8 i;blank(1,11,30);blank(1,4,30);
- for(i=0;i<5;i++){SMS_setTileatXY(1+c0*5+i,11,0);}
  text(1+c0*5+1,11,ok&1?"OK!":"1P");
- if(mode)text(1+c1*5+1,4,ok&2?"OK!":"2P");
+ if(two)text(1+c1*5+1,4,ok&2?"OK!":mode==VERSUS?"2P":"VS");
  blank(1,22,30);blank(1,23,30);text(3,22,names[c0]);text(3,23,homes[c0]);
- if(mode){text(29-slen(names[c1]),22,names[c1]);text(29-slen(homes[c1]),23,homes[c1]);}
+ if(two){text(29-slen(names[c1]),22,names[c1]);text(29-slen(homes[c1]),23,homes[c1]);}
 }
+/* training picks both fighters on pad 1, one after the other */
 static void select(void){
- u8 i,j,ok=0,ch,c,t;
+ u8 i,j,ok=0,ch,c,t,e,two=mode==VERSUS||mode==TRAINING;
  clear();game_state=1;
  SMS_mapROMBank(PORT_BANK);SMS_loadBGPalette(PORT_PTR);SMS_loadTiles(PORT_PTR+16,FONT_TILES,180*32);
  for(j=0;j<6;j++){SMS_setNextTileatXY(1,5+j);for(i=0;i<30;i++)SMS_setTile(FONT_TILES+j*30+i);}
  ctext(1,"CHOOSE YOUR FIGHTER");
- f[0].wins=f[1].wins=0;f[0].ch=2;f[1].ch=mode?3:9;
+ f[0].wins=f[1].wins=0;f[0].ch=2;f[1].ch=two?3:9;
  face_off();f[0].sx=70;f[1].sx=190;
- sprite_pal();sel_mark(2,3,0);stream_all();build();SMS_waitForVBlank();sat_copy();on();music(MUS_MENU);
+ sprite_pal();sel_mark(2,3,0,two);stream_all();build();SMS_waitForVBlank();sat_copy();on();music(MUS_MENU);
  for(t=0;;){
   vsync();ch=0;
-  for(i=0;i<=mode;i++){
+  for(i=0;i<=two;i++){
+   e=pp[i];if(mode==TRAINING&&i)e=(ok&1)&&t?pp[0]:0;
    if(!(ok&(1<<i))){c=f[i].ch;
-    if(pp[i]&L)c=c?c-1:5;if(pp[i]&R)c=c<5?c+1:0;
+    if(e&L)c=c?c-1:5;if(e&R)c=c<5?c+1:0;
     if(c!=f[i].ch){f[i].ch=c;f[i].shown=0xFF;ch=1;sfx(SFX_MOVE);f[i].st=IDLE;}
-    if(pp[i]&(B1|B2)){ok|=1<<i;f[i].st=WIN;f[i].tm=0;ch=1;sfx(SFX_OK);}
+    if(e&(B1|B2)){ok|=1<<i;f[i].st=WIN;f[i].tm=0;ch=1;sfx(SFX_OK);t=0;}
    }
    f[i].anim++;f[i].tm++;f[i].want=f[i].st==WIN?44+(f[i].tm>20):(f[i].anim>>3)&3;if(f[i].tm>250)f[i].tm=250;
   }
-  if(ch){for(i=1;i<8;i++){SMS_setSpritePaletteColor(i,fpal[f[0].ch][0][i-1]);if(mode)SMS_setSpritePaletteColor(8+i,fpal[f[1].ch][f[0].ch==f[1].ch][i-1]);}
-   sel_mark(f[0].ch,f[1].ch,ok);}
+  if(ch){for(i=1;i<8;i++){SMS_setSpritePaletteColor(i,fpal[f[0].ch][0][i-1]);if(two)SMS_setSpritePaletteColor(8+i,fpal[f[1].ch][f[0].ch==f[1].ch][i-1]);}
+   sel_mark(f[0].ch,f[1].ch,ok,two);}
   build();
-  if(ok==(mode?3:1)&&++t>80)break;
+  if(ok&&t<250)t++;
+  if(ok==(two?3:1)&&t>70)break;
  }
 }
 static void versus_card(void){
  clear();game_state=2;SMS_mapROMBank(PORT_BANK);SMS_loadBGPalette(PORT_PTR);SMS_loadTiles(PORT_PTR+16,FONT_TILES,180*32);
  {u8 i,j,k;for(k=0;k<2;k++)for(j=0;j<6;j++){SMS_setNextTileatXY(k?21:6,7+j);for(i=0;i<5;i++)SMS_setTile(FONT_TILES+j*30+f[k].ch*5+(i));}}
- if(!mode){static char s[]="STAGE 1";s[6]='1'+ladder;ctext(3,s);}
+ if(mode!=VERSUS&&mode!=TRAINING){ctext(3,mode==SURVIVAL?"FOE   ":"STAGE   ");SMS_setNextTileatXY(18,3);SMS_setTile(27+(ladder+1)/10);SMS_setTile(27+(ladder+1)%10);}
  ctext(4,places[stage_no]);ctext(10,"VS");text(6,14,names[f[0].ch]);text(21,14,names[f[1].ch]);
  text(6,17,signame[f[0].ch]);text(16,19,signame[f[1].ch]);
- on();{u8 t;for(t=0;t<130;t++)idle_vs();}
+ on();{u8 t;for(t=0;t<130&&!(t>20&&pp[0]&B1);t++)idle_vs();}
 }
-static void portrait(u8 c,const char*head,const char*const*l,u8 n){
+static const u8*const qpg[6]={PG_Q0,PG_Q1,PG_Q2,PG_Q3,PG_Q4,PG_Q5};
+static const u8*const epg[6]={PG_END0,PG_END1,PG_END2,PG_END3,PG_END4,PG_END5};
+static void portrait(u8 c,const char*head,u8 q){
  u8 i;clear();load_scene(&bust_dir[c],16,17,8,1);
- ctext(0,head);for(i=0;i<n;i++)ctext(19+i,l[i]);on();
+ ctext(0,head);if(q)page(qpg[c]);on();
  for(i=0;i<60;i++)idle_vs();
 }
 static u8 go_on(void){
@@ -1114,29 +1368,52 @@ static u8 go_on(void){
  for(n=9;n<10;n--){SMS_setTileatXY(16,22,27+n);for(t=0;t<60;t++){idle_vs();if(pp[0]&B1){sfx(SFX_OK);return 1;}if(pp[0]&B2)break;}if(!n)break;}
  return 0;
 }
+/* n-th opponent: four rivals in order, the clock last. (Tock himself meets all five, then his double.) */
+static u8 foe(u8 me,u8 n){
+ u8 i,c;if(me==5)return n<5?n:5;if(n>=4)return 5;
+ for(i=1;;i++){c=(me+i)%6;if(c!=5&&n--==0)return c;}
+}
+static void finale(u8 me){
+ music(MUS_STORY);cinema(me,me,9,epg[me]);
+ jingle(MUS_WIN);portrait(me,"CHAMPION OF THE MERIDIAN",0);game_state=8;wait1();
+ music(MUS_TITLE);info(PG_CREDITS);
+}
 static void arcade(void){
- u8 me=f[0].ch,w,o;cpu2=1;ladder=0;
- while(ladder<6){
-  o=ladder<5?(me+1+ladder)%6:5;
-  if(me!=5){ /* five rivals, clock last */
-   o=0;{u8 k=0,i;for(i=0;i<6;i++){u8 c=(me+1+i)%6;if(c==me||c==5)continue;if(k==ladder){o=c;break;}k++;}if(ladder>=4)o=5;}
-  }
-  f[0].ch=me;f[1].ch=o;stage_no=o;versus_card();w=fight();music_stop();
-  if(w==0){jingle(MUS_WIN);portrait(me,"WINNER",quotes[me],2);game_state=6;do idle_vs();while(!(pp[0]&(B1|B2)));
-   ladder++;if(me!=5&&ladder==5)ladder=6;}
-  else{if(!go_on())return;}
+ u8 me=f[0].ch,w,n=me==5?6:5;cpu2=1;ladder=0;ta_frames=0;
+ while(ladder<n){
+  f[0].ch=me;f[1].ch=stage_no=foe(me,ladder);versus_card();w=fight(mode==TIMEATK?1:2);music_stop();
+  if(w==255)return;
+  if(w==0){ladder++;if(mode==ARCADE){jingle(MUS_WIN);portrait(me,"WINNER",1);game_state=6;wait1();}}
+  else if(!go_on())return;
  }
- music(MUS_TITLE);portrait(me,"CHAMPION OF THE MERIDIAN",ends[me],4);game_state=8;do idle_vs();while(!(pp[0]&B1));
- clear();SMS_mapROMBank(title_dir[0].bank);SMS_loadBGPalette(title_dir[0].p);ctext(6,"KNUCKLE MERIDIAN");ctext(10,"EVERY FIGHTER AND ARENA");ctext(11,"PRERENDERED FROM");ctext(12,"3D POLYGONS");ctext(16,"THANK YOU FOR PLAYING");ctext(20,"PUSH 1");on();
- do idle_vs();while(!(pp[0]&B1));
+ if(mode==TIMEATK){
+  if(!ta_best||ta_frames<ta_best)ta_best=ta_frames;
+  jingle(MUS_WIN);portrait(me,"THE LINE IS WALKED",0);text(9,19,"TIME");clock_txt(18,19,ta_frames);text(9,21,"BEST");clock_txt(18,21,ta_best);game_state=6;wait1();
+ }else finale(me);
+}
+static void survival(void){
+ u8 me=f[0].ch,w,c;cpu2=1;ladder=0;hp_carry=104;
+ for(;;){
+  do c=rnd()%6;while(c==me||c==f[1].ch);
+  f[0].ch=me;f[1].ch=stage_no=c;versus_card();w=fight(1);music_stop();
+  if(w)break;
+  if(ladder<98)ladder++;hp_carry=hp_carry>84?104:hp_carry+20;    /* a breather between bouts */
+ }
+ if(ladder>best_surv)best_surv=ladder;
+ jingle(MUS_LOSE);portrait(me,"LAST ONE STANDING",0);
+ text(9,19,"BEATEN");SMS_setNextTileatXY(20,19);SMS_setTile(27+ladder/10);SMS_setTile(27+ladder%10);
+ text(9,21,"BEST");SMS_setNextTileatXY(20,21);SMS_setTile(27+best_surv/10);SMS_setTile(27+best_surv%10);game_state=6;wait1();
 }
 static void versus(void){
- u8 w;cpu2=0;ladder=0;stage_no=rnd()%6;versus_card();w=fight();music_stop();jingle(MUS_WIN);
- portrait(f[w].ch,w?"PLAYER 2 WINS":"PLAYER 1 WINS",quotes[f[w].ch],2);game_state=6;do idle_vs();while(!((pp[0]|pp[1])&(B1|B2)));
+ u8 w;cpu2=0;ladder=0;stage_no=rnd()%6;versus_card();w=fight(2);music_stop();if(w==255)return;jingle(MUS_WIN);
+ portrait(f[w].ch,w?"PLAYER 2 WINS":"PLAYER 1 WINS",1);game_state=6;wait1();
 }
+static void training(void){cpu2=1;ladder=0;dummy=0;stage_no=f[1].ch;versus_card();fight(1);music_stop();}
+#pragma restore
 void main(void){
  SMS_displayOff();smul_init();skill=1;SMS_setFrameInterruptHandler(isr);SMS_setLineInterruptHandler(line_isr);
  SMS_useFirstHalfTilesforSprites(0);SMS_setSpriteMode(SPRITEMODE_TALL);
  SMS_VDPturnOnFeature(VDPFEATURE_LEFTCOLBLANK);SMS_VDPturnOnFeature(VDPFEATURE_LOCKHSCROLL);SMS_setBackdropColor(0);
- for(;;){title();select();if(mode)versus();else arcade();}
+ f[0].ch=f[1].ch=9;intro();
+ for(;;){title();select();switch(mode){case VERSUS:versus();break;case SURVIVAL:survival();break;case TRAINING:training();break;default:arcade();}music_stop();}
 }

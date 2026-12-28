@@ -1,5 +1,5 @@
-cd /home/claude/km; cp src/main.c /tmp/main.bak; sed -i 's/^static \(void\|u8\)/\1/' src/main.c; ALLOCS=6000 ./build.sh 2>&1 | grep -iE "error|undefined"; cp /tmp/main.bak src/main.c
-smstest build/KnuckleMeridian.sms build/t2.txt | egrep "print|pace"
+cd /home/claude/km; cp src/main.c /tmp/main.bak; sed -i 's/^static \(void\|u8\|s8\)/\1/' src/main.c; ALLOCS=6000 ./build.sh 2>&1 | grep -iE "error|undefined"; cp /tmp/main.bak src/main.c
+smstest build/KnuckleMeridian.sms build/p4.txt | egrep "print|pace"
 python3 - <<'P'
 import re,bisect
 s=sorted((int(a,16),n) for n,a in re.findall(r'DEF (\S+) 0x([0-9A-Fa-f]+)',open('build/game.noi').read()) if int(a,16)<0x8000 and not n.startswith(('l_','s_','.')))

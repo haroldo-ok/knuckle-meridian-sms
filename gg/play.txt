@@ -1,0 +1,25 @@
+symbols gg/build/game.noi
+pacemin 26
+run 260
+screenshot /tmp/st0.ppm
+tap start
+run 60
+tap 1
+run 30
+tap 1
+run 70
+tap 1
+waituntil game_state == 4 1500
+run 200
+hold right 1
+run 60
+hold up
+run 90
+hold down
+run 90
+hold left
+run 100
+hold right 2
+run 200
+expect game_state >= 3
+screenshot /tmp/st.ppm

@@ -42,11 +42,11 @@ def quad4(f):
     for k in range(4):
         c,q=[(1,0),(0,1),(-1,0),(0,-1)][k];f(lambda x,z:(x*c-z*q,z*c+x*q))
 def plate(s,T,pts,m,y=0): p=[T(*q) for q in pts];s.poly([(x,y,z) for x,z in p],m)
-def grid_floor(s,base,line,step,gap,R=22):
+def grid_floor(s,base,line,step,gap,R=22,off=0):
     s.poly([(-90,-.01,90),(90,-.01,90),(90,-.01,-90),(-90,-.01,-90)],line)
-    n=int(R/step)
+    n=int(R/step);o_=off*step
     for i in range(-n,n):
-        for j in range(-n,n): x,z=i*step+gap/2,j*step+gap/2;w=step-gap;s.poly([(x,0,z+w),(x+w,0,z+w),(x+w,0,z),(x,0,z)],base[(i+j)%len(base)])
+        for j in range(-n,n): x,z=i*step+gap/2-o_,j*step+gap/2-o_;w=step-gap;s.poly([(x,0,z+w),(x+w,0,z+w),(x+w,0,z),(x,0,z)],base[(i+j)%len(base)])
 def ringband(s,r0,r1,m,y=.01,n=72,skip=None):
     for k in range(n):
         if skip and skip(k): continue
@@ -109,7 +109,8 @@ def glacier():
     f=Ring();b=f.mat(.84,.92,1.);l=f.mat(.42,.68,.92);d=f.mat(.62,.82,1.)
     f.poly([(-90,-.01,90),(90,-.01,90),(90,-.01,-90),(-90,-.01,-90)],b)
     def cracks(T):
-        P=[[(0,0),(1.6,.7),(3.1,.2),(5.2,1.4),(9,.9),(18,3)],[(1.6,.7),(2.2,2.6),(4.6,4.4),(6,8),(11,12)],[(5.2,1.4),(7.4,3.8),(12,5)]]
+        P=[[(0,0),(1.7,.9),(3.4,.4),(5.4,1.8),(10,1.2),(20,3)],[(1.7,.9),(2.6,2.6)],[(5.4,1.8),(7.2,4.6),(12,7)]]
+        P=P+[[(-x,z) for x,z in p] for p in P]
         for p in P:
             for (x0,z0),(x1,z1) in zip(p,p[1:]):
                 L=math.hypot(x1-x0,z1-z0);nx,nz=-(z1-z0)/L*.08,(x1-x0)/L*.08;plate(f,T,[(x0-nx,z0-nz),(x1-nx,z1-nz),(x1+nx,z1+nz),(x0+nx,z0+nz)],l)
@@ -143,7 +144,7 @@ def shipyard():
     for k in range(14): s.at(k*25.7+6);s.cyl(0,-13,0,1.9,.6,.6,bb[k%2],n=10);s.cyl(1.4,-13.3,0,1.9,.6,.6,bb[(k+1)%2],n=10)
     a=s.shoot((.5,.6,.5),(.45,.34,.22),(.62,.52,.54))
     f=Ring();p=f.mat(.44,.42,.48);l=f.mat(.18,.16,.20);y=f.mat(.95,.72,.10);grid_floor(f,[p],l,2.6,.12)
-    sqband(f,4.0,4.4,y);quad4(lambda T:[plate(f,T,[(x,4.4),(x+.5,4.4),(x+.2,4.0),(x-.3,4.0)],l,.02) for x in np.arange(-3.6,3.6,1.0)])
+    sqband(f,4.0,4.4,y);quad4(lambda T:[plate(f,T,[(x-.25,4.4),(x+.25,4.4),(x+.25,4.0),(x-.25,4.0)],l,.02) for x in np.arange(-3.5,3.6,1.0)])
     return a,floor_views(f,(0,1,0),(.3,.22,.15),(.70,.62,.62))
 def hall():
     s=Ring();r=random.Random(7)
@@ -214,7 +215,7 @@ def rink():
         s.at(a);s.box((-4,7.9,-24.4),(4,8.3,-24),wl)
         for x in(-3,-1,1,3): s.ball((x,7.5,-23.8),(.5,.45,.3),yw if x in(-3,3) else cy,n=8,k=5)
     a=s.shoot((.1,1,.6),(.35,.32,.4),(.58,.52,.72))
-    f=Ring();b=[f.mat(.70,.40,.84),f.mat(.34,.14,.50)];l=f.mat(.32,.16,.50);cyn=f.mat(.1,.95,.95,em=.4);grid_floor(f,b,l,2.6,.0);ringband(f,4.0,4.3,cyn);ringband(f,1.2,1.4,cyn)
+    f=Ring();b=[f.mat(.70,.40,.84),f.mat(.34,.14,.50)];l=f.mat(.32,.16,.50);cyn=f.mat(.1,.95,.95,em=.4);grid_floor(f,b,l,2.6,.0,off=.5);ringband(f,4.0,4.3,cyn);ringband(f,1.2,1.4,cyn)
     return a,floor_views(f,(0,1,0),(.25,.22,.28),(.72,.68,.80))
 def clock():
     s=Ring();r=random.Random(3);s.skyring([(.16,.11,.16)]*2,-3,29)

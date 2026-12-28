@@ -8,37 +8,69 @@ typedef struct{unsigned char bank;const unsigned char*p;}Ref;
 #define MUS_FIGHT2 ((void*)0x8DF6)
 #define MUS_FIGHT3 ((void*)0x9132)
 #define MUS_BOSS ((void*)0x947F)
-#define MUS_WIN ((void*)0x978A)
-#define MUS_LOSE ((void*)0x9851)
-#define SFX_SWING ((void*)0x98FB)
-#define SFX_HIT ((void*)0x9913)
-#define SFX_HEAVY ((void*)0x993B)
-#define SFX_BLOCK ((void*)0x997B)
-#define SFX_KO ((void*)0x9997)
-#define SFX_MOVE ((void*)0x9A5B)
-#define SFX_OK ((void*)0x9A69)
-#define SFX_BELL ((void*)0x9A9F)
-#define SFX_CHARGE ((void*)0x9B39)
+#define MUS_FIGHT4 ((void*)0x978A)
+#define MUS_FIGHT5 ((void*)0x9DC5)
+#define MUS_STORY ((void*)0xA42B)
+#define MUS_WIN ((void*)0xAC4E)
+#define MUS_LOSE ((void*)0xAD15)
+#define SFX_SWING ((void*)0xADBF)
+#define SFX_HIT ((void*)0xADD7)
+#define SFX_HEAVY ((void*)0xADFF)
+#define SFX_BLOCK ((void*)0xAE3F)
+#define SFX_KO ((void*)0xAE5B)
+#define SFX_MOVE ((void*)0xAF1F)
+#define SFX_OK ((void*)0xAF2D)
+#define SFX_BELL ((void*)0xAF63)
+#define SFX_CHARGE ((void*)0xAFFD)
+#define SFX_GRAB ((void*)0xB03D)
+#define SFX_CRUSH ((void*)0xB05C)
+#define SFX_TECH ((void*)0xB0B4)
 #define AUDIO_BANK 2
-#define NFRAMES 46
-extern const Ref frame_dir[];
-#define FONT_BANK 24
-#define FONT_PTR ((const unsigned char*)0x94ED)
+#define VOX_FIGHT_BANK 3
+#define VOX_FIGHT ((const unsigned char*)0x8000)
+#define VOX_FIGHT_N 4175
+#define VOX_KO_BANK 3
+#define VOX_KO ((const unsigned char*)0x904F)
+#define VOX_KO_N 4138
+#define PG_HOW ((const unsigned char*)0xB0EE)
+#define PG_STR ((const unsigned char*)0xB27C)
+#define PG_CREDITS ((const unsigned char*)0xB44D)
+#define PG_INTRO0 ((const unsigned char*)0xB4F6)
+#define PG_INTRO1 ((const unsigned char*)0xB55C)
+#define PG_INTRO2 ((const unsigned char*)0xB5C2)
+#define PG_END0 ((const unsigned char*)0xB617)
+#define PG_END1 ((const unsigned char*)0xB678)
+#define PG_END2 ((const unsigned char*)0xB6DA)
+#define PG_END3 ((const unsigned char*)0xB738)
+#define PG_END4 ((const unsigned char*)0xB799)
+#define PG_END5 ((const unsigned char*)0xB7F0)
+#define PG_Q0 ((const unsigned char*)0xB851)
+#define PG_Q1 ((const unsigned char*)0xB880)
+#define PG_Q2 ((const unsigned char*)0xB8A7)
+#define PG_Q3 ((const unsigned char*)0xB8D3)
+#define PG_Q4 ((const unsigned char*)0xB90A)
+#define PG_Q5 ((const unsigned char*)0xB939)
+#define TEXT_BANK 2
+extern const unsigned char arena_bank[6];
+#define NFRAMES 75
+#define FDIR_BANK 59
+#define FDIR ((const Ref*)0x8000)
+#define FONT_BANK 58
+#define FONT_PTR ((const unsigned char*)0xB7C1)
 #define FONT_TILES 55
 #define BAR_TILE 43
 #define FONT_CHARS "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.!-?>/"
-#define GLYPH_BANK 24
-#define GLYPH_PTR ((const unsigned char*)0x9BCD)
-#define SPARK_BANK 24
-#define SPARK_PTR ((const unsigned char*)0xAECD)
+#define GLYPH_BANK 59
+#define GLYPH_PTR ((const unsigned char*)0x8A8C)
+#define SPARK_BANK 59
+#define SPARK_PTR ((const unsigned char*)0x9D8C)
 #define STAGE_BASE 79
 #define BANNER_BASE 55
 #define STAGE_N1 177
 #define STAGE_EXTRA 416
-extern const unsigned char arena_bank[6];
 extern const Ref bust_dir[];
 extern const Ref title_dir[];
-#define PORT_BANK 59
-#define PORT_PTR ((const unsigned char*)0x8000)
+#define PORT_BANK 62
+#define PORT_PTR ((const unsigned char*)0x9BD2)
 extern const unsigned char fpal[6][2][7];
 #endif

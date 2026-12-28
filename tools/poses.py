@@ -46,5 +46,33 @@ def frames(n):
      'SUNE':[P_(pel=(0,.90),lean=2,yaw=50,lh=(.10,-.44,-.1),rh=(.22,-.18,.12),lf=(.10,.09,-.1),rf=(-.08,.09,.1)),P_(pel=(0,.88),lean=30,yaw=40,lh=(-.05,-.40,-.16),rh=(.20,-.22,.08),lf=(.10,.09,-.1),rf=(-.08,.09,.1),head=-14)],
      'PIPER':[P_(pel=(0,.86),lean=4,yaw=60,lh=(.20,-.30,-.05),rh=(.30,.24,.14),lf=(.16,.10,-.1),rf=(-.14,.10,.1),hyaw=55),P_(pel=(0,.88),lean=-6,yaw=60,lh=(.16,.44,-.16),rh=(.04,.44,.26),lf=(.10,.10,-.1),rf=(-.26,.36,.1),rt=-60,hyaw=55,sway=.6)],
      'TOCK':[P_(pel=(0,.88),lean=0,yaw=60,lh=(.14,.50,-.05),rh=(.05,-.46,.24),lf=(.12,.09,-.1),rf=(-.12,.09,.1),hyaw=50),P_(pel=(0,.88),lean=0,yaw=60,lh=(.10,.50,-.05),rh=(.08,.50,.20),lf=(.12,.09,-.1),rf=(-.12,.09,.1),hyaw=50)]}[n]
+    # ---- second set: appended so the original frame numbers stay put ----
+    import copy
+    def lerp(a,b,t=.5,**k):
+        d=dict(a)
+        for key in set(a)|set(b):
+            u,v=a.get(key),b.get(key)
+            if key=='ground':continue
+            if isinstance(u,tuple) and isinstance(v,tuple): d[key]=tuple(x+(y-x)*t for x,y in zip(u,v))
+            elif isinstance(u,(int,float)) and isinstance(v,(int,float)): d[key]=u+(v-u)*t
+            elif u is None or v is None: d[key]=(v if u is None else u)*(t if u is None else 1-t) if isinstance(u if v is None else v,(int,float)) else (u if v is None else v)
+        d.update(k);return d
+    w=F['walk'];F['walk2']=[lerp(w[0],w[1]),lerp(w[1],w[2]),lerp(w[2],w[3]),lerp(w[3],w[0])]
+    F['mids']=[lerp(F['round'][0],F['round'][1],.55),lerp(F['thrust'][0],F['thrust'][1],.55),lerp(F['sweep'][0],F['sweep'][1],.5),lerp(F['heavy'][0],F['heavy'][1],.5)]
+    F['falls']=[lerp(F['fall'][0],F['fall'][1],.5),
+        P_(pel=(0,.20),rot=84,lean=-10,head=14,lh=(.24,.36,-.26),rh=(.16,.44,.22),lf=(.44,-.20,-.12),rf=(.30,-.02,.14),lt=-10,rt=-20,lk=(1,.4,0),turn=20),
+        P_(pel=(-.06,.22),lean=66,head=6,lh=(.20,-.46,-.12),rh=(.14,-.48,.20),lf=(-.12,.10,-.10),rf=(-.44,.10,.14),lt=-50,rt=-60,rk=(.3,-1,.2),lk=(1,-.2,0))]
+    F['throw']=[Q(pel=(.10,.78),lean=20,lh=(.58,-.02,-.12),rh=(.58,.04,.12),yaw=10,pyaw=10,lf=(.34,.09,-.1),rf=(-.24,.13,.12),rt=-35),
+        P_(pel=(.0,.72),lean=-8,lh=(.40,.20,-.12),rh=(.40,.24,.12),yaw=10,pyaw=10,lf=(.24,.09,-.12),rf=(-.24,.09,.14),head=12),
+        (P_(pel=(-.06,.84),lean=-26,lh=(-.06,.50,-.14),rh=(-.10,.50,.14),yaw=10,pyaw=10,lf=(.20,.09,-.12),rf=(-.26,.09,.14),head=26) if n in('BRAM','TOCK','OKORO') else
+         P_(pel=(.10,.66),lean=46,lh=(.44,-.30,-.10),rh=(.46,-.26,.10),yaw=-10,pyaw=0,lf=(.36,.09,-.12),rf=(-.28,.13,.14),rt=-40,sway=.8))]
+    F['break']=[Q(pel=(-.08,.84),lean=-10,yaw=60,lh=(.36,.10,-.1),rh=(-.10,.42,.16),re=(-.6,1,.4),lf=(.16,.09,-.1),rf=(-.24,.09,.12)),
+        P_(pel=(.16,.72),lean=34,yaw=-30,pyaw=0,lh=(.06,-.20,-.18),rh=(.52,-.18,.04),re=(.4,1,.4),lf=(.42,.09,-.1),rf=(-.24,.14,.12),rt=-40,sway=.6),
+        P_(pel=(.12,.70),lean=40,yaw=-20,lh=(.14,-.24,-.16),rh=(.30,-.42,.06),lf=(.38,.09,-.1),rf=(-.24,.13,.12),rt=-40)]
+    F['roll']=[P_(pel=(0,.30),rot=-60,lean=60,head=-30,lh=(.24,-.34,-.1),rh=(.22,-.34,.1),lf=(.16,-.24,-.1),rf=(.10,-.22,.12),ground=1),
+        P_(pel=(0,.30),rot=-170,lean=60,head=-30,lh=(.24,-.34,-.1),rh=(.22,-.34,.1),lf=(.16,-.24,-.1),rf=(.10,-.22,.12),ground=1)]
+    fixf=lambda q,a:dict(copy.deepcopy(q),turn=a)
+    F['idleq']=[fixf(F['idle'][0],-38),fixf(F['idle'][2],-38),fixf(F['idle'][0],38),fixf(F['idle'][2],38)]
+    F['winq']=[fixf(F['win'][1],a) for a in(-22,-45,-67,-90,-112,-135)]
     return F
-ORDER=['idle','walk','crouch','jump','guard','jab','cross','heavy','upper','round','thrust','sweep','akick','hit','fall','down','getup','side','sig','win']
+ORDER=['idle','walk','crouch','jump','guard','jab','cross','heavy','upper','round','thrust','sweep','akick','hit','fall','down','getup','side','sig','win','walk2','mids','falls','throw','break','roll','idleq','winq']

@@ -1,0 +1,26 @@
+"""site/gamegear.html: the Master System page, re-dressed for the handheld"""
+import re,os
+os.chdir(os.path.dirname(os.path.abspath(__file__))+'/../..')
+src=open('tools/page.py').read();i=src.index("h='''")+5;h=eval("'''"+src[i:src.index("</html>'''")]+"</html>'''")
+def S(a,b):
+    global h
+    assert a in h,a;h=h.replace(a,b)
+S('<title>Knuckle Meridian</title>','<title>Knuckle Meridian Game Gear</title>')
+h=re.sub(r'<meta name="claude:search" content="[^"]*">','<meta name="claude:search" content="The handheld Game Gear version of Knuckle Meridian, an original retro one-on-one fighting game, playable in the page in a small built-in emulator. The player picks one of six fighters and plays arcade, exhibition, survival, time attack or training with touch buttons or a keyboard. Fighters move freely around a ring in 3D while a prerendered 360 degree arena turns behind them. The game sits in a drawn handheld console on a deep violet page.">',h)
+S('calc((100vh - 60px)*4/3)','calc((100vh - 90px)*10/9)');S('max-width:min(840px','max-width:min(620px')
+S('aspect-ratio:4/3','aspect-ratio:10/9');S('width="256" height="192"','width="160" height="144"')
+S('#play{background:var(--deep);padding:0 0 18px;border-bottom:8px solid var(--hot)}','#play{background:var(--deep);padding:0 0 18px;border-bottom:8px solid var(--hot)}#tv{border:solid #0c0318;border-width:14px 14px 22px;border-radius:14px 14px 34px 34px}@media(min-width:700px){#play{padding-top:16px}}')
+S('max-width:calc(100vh*4/3)','border:0;border-radius:0;max-width:calc(100vh*10/9)')
+S('<button id="ps">Pause</button>','<button id="ps">Start</button>')
+S('<h1>Knuckle Meridian</h1><p>Six fighters','<h1>Knuckle Meridian, in your pocket</h1><p>This is the Game Gear version. Six fighters')
+S('<dt>Versus</dt><dd>Two players on one keyboard</dd>','<dt>Exhibition</dt><dd>Pick both fighters, best of three against the computer</dd>')
+S('No timer. Pause, then 2 changes','No timer. Press Start, then 2 changes')
+S('<dt>Player 1</dt><dd>Arrow keys, Z is 1, X is 2, C is both</dd><dt>Player 2</dt><dd>W A S D, G is 1, H is 2, J is both</dd><dt>Pause</dt><dd>Enter. Then 1 carries on, up quits</dd>','<dt>Move</dt><dd>Arrow keys</dd><dt>Buttons</dt><dd>Z is 1, X is 2, C is both</dd><dt>Start</dt><dd>Enter pauses. Then 1 carries on, up quits</dd>')
+S('the same 1 MB Master System cartridge file','the same 1 MB Game Gear cartridge file')
+S(',KeyW:[1,1],KeyS:[1,2],KeyA:[1,4],KeyD:[1,8],KeyG:[1,16],KeyH:[1,32],KeyJ:[1,48]}',',Enter:[0,64]}')
+S("else if(v.code==='Enter'&&run&&!v.repeat&&v.target.tagName!=='BUTTON')e.nmi()",'')
+S("[['b1',16],['b2',32],['b3',48]]","[['b1',16],['b2',32],['b3',48],['ps',64]]");S("$('ps').onclick=()=>{if(run)e.nmi()};",'')
+S('const draw=()=>{img.data.set(new Uint8ClampedArray(e.memory.buffer,e.pxp(),196608));','const draw=()=>{const p=new Uint8ClampedArray(e.memory.buffer,e.pxp(),196608);for(let y=0;y<144;y++){const o=((y+24)*256+48)*4;img.data.set(p.subarray(o,o+640),y*640)}')
+S('createImageData(256,192)','createImageData(160,144)');S('Back + 2','Back + 2')
+import base64;b=lambda f:base64.b64encode(open(f,'rb').read()).decode()
+open('site/gamegear.html','w').write(h.replace('@W@',b('player/gg.wasm')).replace('@R@',b('gg/build/KnuckleMeridian.gg')))

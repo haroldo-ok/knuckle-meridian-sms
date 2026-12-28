@@ -1,1 +1,2 @@
 cd "$(dirname "$0")"; clang --target=wasm32 -O3 -nostdlib -ffreestanding -fno-builtin -Iinc -I. -Wl,--no-entry $(for f in boot nmi frame romp pxp aup ramp regp vrp; do echo -Wl,--export=$f; done) -Wl,-z,stack-size=65536 -o sms.wasm sms.c z80.c
+clang --target=wasm32 -O3 -DGG -nostdlib -ffreestanding -fno-builtin -Iinc -I. -Wl,--no-entry $(for f in boot nmi frame romp pxp aup ramp regp vrp; do echo -Wl,--export=$f; done) -Wl,-z,stack-size=65536 -o gg.wasm sms.c z80.c

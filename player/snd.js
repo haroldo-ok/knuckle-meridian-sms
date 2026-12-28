@@ -1,0 +1,3 @@
+const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('player/sms.wasm'),{}).then(({instance:{exports:e}})=>{const r=fs.readFileSync('build/KnuckleMeridian.sms');new Uint8Array(e.memory.buffer).set(r,e.romp());e.boot(r.length,44100);
+let en=0,c=0;const run=(n,p=0,l)=>{en=c=0;for(let i=0;i<n;i++){const m=e.frame(p,0);for(const v of new Float32Array(e.memory.buffer,e.aup(),m)){en+=v*v;c++}}if(l)console.log(l,'rms',Math.sqrt(en/c).toFixed(4))};
+run(150);run(3,16);run(20);run(3,16);run(60,0,'menu music');run(3,16);run(500);run(200,0,'fight music');e.nmi();run(60);run(60,0,'paused (expect silence)');e.nmi();run(30);run(120,0,'resumed')})

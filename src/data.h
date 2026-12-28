@@ -8,17 +8,20 @@ enum{HIGH,MID,LOW};
 #define F_TRACK  4   /* catches side-steps */
 #define F_HEAVY  8
 #define F_CHIP   16
+#define F_CRUSH  32  /* breaks a guard */
 typedef struct{u8 n;u8 fr[4];u8 du[4];u8 act;u8 reach;u8 lvl;u8 dmg;u8 stun;u8 push;u8 fl;s8 lunge;}Move;
-enum{M_JAB,M_CROSS,M_HEAVY,M_UPPER,M_ROUND,M_THRUST,M_SWEEP,M_AKICK,M_SIG};
+enum{M_JAB,M_CROSS,M_HEAVY,M_UPPER,M_ROUND,M_THRUST,M_SWEEP,M_AKICK,M_BREAK,M_THROW,M_SIG};
 static const Move moves[]={
  /*JAB   */{3,{13,14,13,0},{4,6,5,0},1,35,HIGH,5,17,14,0,8},
  /*CROSS */{3,{15,16,15,0},{4,7,7,0},1,36,HIGH,7,19,18,0,12},
- /*HEAVY */{3,{17,18,19,0},{10,7,11,0},1,33,MID,14,24,34,F_KNOCK|F_HEAVY,14},
+ /*HEAVY */{4,{17,53,18,19},{6,4,7,11},2,33,MID,14,24,34,F_KNOCK|F_HEAVY,14},
  /*UPPER */{3,{20,21,21,0},{8,8,12,0},1,24,MID,10,20,6,F_LAUNCH|F_HEAVY,10},
- /*ROUND */{3,{22,23,24,0},{8,7,10,0},1,40,HIGH,13,24,30,F_KNOCK|F_TRACK|F_HEAVY,4},
- /*THRUST*/{3,{25,26,25,0},{8,7,9,0},1,43,MID,11,22,40,0,8},
- /*SWEEP */{3,{27,28,27,0},{8,7,12,0},1,39,LOW,8,22,10,F_KNOCK|F_TRACK,0},
+ /*ROUND */{4,{22,50,23,24},{4,4,7,10},2,40,HIGH,13,24,30,F_KNOCK|F_TRACK|F_HEAVY,4},
+ /*THRUST*/{4,{25,51,26,25},{4,4,7,9},2,43,MID,11,22,40,0,8},
+ /*SWEEP */{4,{27,52,28,27},{4,4,7,12},2,39,LOW,8,22,10,F_KNOCK|F_TRACK,0},
  /*AKICK */{1,{29,0,0,0},{60,0,0,0},0,38,MID,10,22,24,F_HEAVY,0},
+ /*BREAK */{3,{60,61,62,0},{15,8,13,0},1,38,MID,9,24,16,F_HEAVY|F_CRUSH,16},
+ /*THROW */{3,{57,57,57,0},{7,6,13,0},1,24,MID,0,0,0,0,14},
  /*SIG BRAM  anchor drop   */{4,{40,41,42,43},{9,10,8,14},2,36,MID,24,30,30,F_KNOCK|F_HEAVY|F_CHIP,18},
  /*SIG NAIRA crevasse kick */{4,{40,41,42,43},{7,9,7,12},2,41,MID,19,28,8,F_LAUNCH|F_HEAVY|F_CHIP,16},
  /*SIG OKORO arc flash     */{4,{40,41,42,43},{8,13,8,14},2,43,MID,25,30,56,F_KNOCK|F_HEAVY|F_CHIP,30},
@@ -32,13 +35,23 @@ static const char*const names[6]={"BRAM","NAIRA","OKORO","SUNE","PIPER","TOCK"};
 static const char*const homes[6]={"LOCK KEEPER","ICE GUIDE","WELDER","LAMPLIGHTER","SKATE JAMMER","OLD CLOCK"};
 static const char*const places[6]={"DUSK LOCK","WHITE CAMP","DRY DOCK NINE","AURORA HALL","THUNDER RINK","THE LONG HOUR"};
 static const char*const signame[6]={"ANCHOR DROP","CREVASSE KICK","ARC FLASH","LONG NIGHT","JAM BREAKER","STRIKING HOUR"};
-static const char*const quotes[6][2]={
- {"THE GATE STAYS SHUT.","GO HOME AND DRY OFF."},{"YOU LOOKED DOWN.","NEVER LOOK DOWN."},{"GOOD STEEL BENDS ONCE.","YOU BENT TWICE."},
- {"IT IS DARK HALF THE YEAR.","I LEARNED TO AIM IN IT."},{"NO BRAKES. NO BRUISES.","WELL... NOT ON ME."},{"TWELVE BLOWS.","YOU LASTED FOUR."}};
-static const char*const ends[6][4]={
- {"BRAM TOOK THE PRIZE HOME","AND BOUGHT NEW GATES.","THE TOWN HAS NOT FLOODED","SINCE. HE STILL CHECKS."},
- {"NAIRA PLANTED HER FLAG","AT BOTH ENDS OF THE LINE.","THE ICE IS LISTENING NOW.","SO IS EVERYBODY ELSE."},
- {"OKORO WELDED THE TROPHY","INTO THE HULL OF A SHIP.","IT HAS HIS NAME ON IT.","IT FLOATS JUST FINE."},
- {"SUNE LIT EVERY LAMP FROM","POLE TO POLE IN ONE NIGHT","AND THEN, AT LAST,","SLEPT UNTIL SPRING."},
- {"PIPER SKATED THE WHOLE","LINE IN NINETY DAYS.","SHE SAYS THE OCEAN PART","WAS A LONG STORY."},
- {"TOCK STRUCK MIDNIGHT ONCE","MORE, AND THEN STOPPED.","NOBODY COULD SAY WHY.","IT LOOKED LIKE A SMILE."}};
+/* strings: after move `from`, button `btn` flows into `to`. Every fighter has a private set. */
+typedef struct{u8 from,btn,to;}Chain;
+#define X {255,0,0}
+static const Chain chains[6][6]={
+ {{M_JAB,1,M_HEAVY},{M_HEAVY,1,M_BREAK},{M_JAB,2,M_THRUST},{M_THRUST,1,M_UPPER},X,X},
+ {{M_JAB,2,M_ROUND},{M_ROUND,2,M_THRUST},{M_JAB,1,M_CROSS},{M_CROSS,2,M_SWEEP},{M_SWEEP,2,M_ROUND},X},
+ {{M_JAB,1,M_CROSS},{M_CROSS,1,M_HEAVY},{M_HEAVY,1,M_UPPER},{M_CROSS,2,M_SWEEP},{M_JAB,2,M_THRUST},X},
+ {{M_JAB,1,M_CROSS},{M_CROSS,2,M_THRUST},{M_THRUST,1,M_CROSS},{M_THRUST,2,M_ROUND},{M_JAB,2,M_SWEEP},X},
+ {{M_JAB,1,M_CROSS},{M_CROSS,2,M_ROUND},{M_ROUND,1,M_CROSS},{M_JAB,2,M_SWEEP},{M_SWEEP,1,M_UPPER},X},
+ {{M_JAB,1,M_HEAVY},{M_HEAVY,2,M_ROUND},{M_JAB,2,M_SWEEP},{M_SWEEP,1,M_UPPER},{M_UPPER,1,M_CROSS},X}};
+#undef X
+/* how each fighter behaves under CPU control. All 0-255 chances except pace (frames shaved off thinking time). */
+typedef struct{u8 press,guard,side,grab,jump,crush,pace;}Style;
+static const Style styles[6]={
+ {60,210,20,120,10,70,0},    /* BRAM: patient wall, punishes and grabs */
+ {150,120,70,30,90,30,4},    /* NAIRA: hops in and out behind kicks */
+ {210,130,30,40,20,60,3},    /* OKORO: walks you down */
+ {90,170,110,30,20,40,1},    /* SUNE: keeps her distance, circles */
+ {240,70,130,50,60,20,7},    /* PIPER: never stops */
+ {140,190,60,80,30,90,3}};   /* TOCK: does everything on time */

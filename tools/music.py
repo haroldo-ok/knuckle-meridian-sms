@@ -78,6 +78,20 @@ S['fight3']=build(5,[T('E5 - G5 - A5 - B5 - - - A5 - G5 - E5 -  F#5 - - - A5 - -
 # boss: ticking clock ostinato in C minor with diminished turns
 S['boss']=build(6,[T('C5 - . . D#5 - . . D5 - . . B4 - . .  C5 - . . G5 - F#5 - F5 - D#5 - D5 - B4 -  G#4 - . . C5 - . . D#5 - . . F#5 - . .  G5 - - - - - F5 - D#5 - D5 - B4 - G4 -'),
   arp([ch('C4','G4','D#4'),ch('C4','G4','D#4'),ch('G#3','D#4','C4'),ch('G3','F4','B3')],[0,1,0,1,2,1,2,1]*2,1),bass(['C2','C2','G#2','G2'],'1-1-8-1-1-1-8-81')],'h-h-s-h-h-hkskhk')
+# fight 4: open fifths and a long line, for the ice (B minor)
+S['fight4']=build(6,[T('B4 - - - F#5 - - - E5 - D5 - C#5 - D5 -  E5 - - - . . D5 E5 F#5 - - - . . . .  G5 - F#5 - E5 - D5 - E5 - - - B4 - - -  C#5 - - - E5 - - - F#5 - - - A#4 - - -'
+  ' D5 - B4 D5 F#5 - - - A5 - G5 F#5 E5 - - -  G5 - E5 G5 B5 - - - A5 - F#5 - D5 - - -  E5 - G5 - F#5 - E5 - D5 - C#5 - B4 - . .  C#5 - D5 - E5 - F#5 - A#5 - - - - - . .'),
+  arp([ch('B3','F#4','D4'),ch('A3','E4','C#4'),ch('G3','D4','B3'),ch('F#3','C#4','A#3'),ch('B3','F#4','D4'),ch('G3','D4','B3'),ch('E4','G4','B4'),ch('F#3','C#4','E4')],[0,1,2,1,'.',1,2,1]*2,1),
+  bass(['B2','A2','G2','F#2','B2','G2','E2','F#2'],'1---1-8-1--11-8-')],'k---s-h-k-khs-h-')
+# fight 5: swaggering shuffle for the dry dock (C blues-ish)
+S['fight5']=build(5,[T('C5 - D#5 F5 - F#5 G5 - . . G5 A#5 - G5 F5 -  D#5 - C5 - - . . . D#5 F5 D#5 C5 - A#4 C5 -  F5 - G5 A#5 - G5 F5 - . . D#5 F5 - D#5 C5 -  G5 - - F#5 - - F5 - D#5 - D5 - B4 - G4 -'
+  ' C6 - - A#5 - G5 - - F5 - G5 - D#5 - - -  A#5 - - G5 - F5 - - D#5 - F5 - C5 - - -  G#5 - G5 - F5 - D#5 - D5 - D#5 - F5 - - -  G5 - G5 - . G5 - F5 D#5 - D5 - C5 - . .'),
+  arp([ch('C4','D#4','G4'),ch('C4','D#4','G4'),ch('F3','G#3','C4'),ch('G3','B3','F4'),ch('C4','D#4','G4'),ch('A#3','D4','F4'),ch('G#3','C4','D#4'),ch('G3','B3','F4')],['.',0,1,'.',2,'.',1,0]*2,1),
+  bass(['C2','C2','F2','G2','C2','A#2','G#2','G2'],'1-.18-1.1-.18-81')],'k-hks-h-kkh-s-hs')
+# story: slow and wide, for the intro and ending
+S['story']=build(8,[T('A4 - - - E5 - - - D5 - C5 - B4 - - -  C5 - - - G5 - - - F5 - E5 - D5 - - -  F5 - - - A5 - - - G5 - F5 - E5 - C5 -  B4 - - - D5 - - - G#4 - - - - - - -'
+  ' A4 - B4 - C5 - E5 - A5 - - - G5 - - -  F5 - - - E5 - D5 - E5 - - - - - . .  D5 - E5 - F5 - A5 - C6 - - - B5 - - -  A5 - - - - - - - - - - - . . . .'),
+  arp([ch('A3','C4','E4'),ch('C4','E4','G4'),ch('F3','A3','C4'),ch('E3','G#3','B3'),ch('A3','C4','E4'),ch('D4','F4','A4'),ch('F3','A3','C4'),ch('A3','C4','E4')],[0,1,2,1]*4,1),bass(['A2','C2','F2','E2','A2','D2','F2','A2'],'1-------8---1---')],'k-------s---h---')
 S['win']=build(6,[T('G4 C5 E5 G5 - E5 G5 - C6 - - - - - - - - -'),T('E4 G4 C5 E5 - C5 E5 - G5 - - - - - - - - -'),T('C3 - - C3 - C3 C3 - C3 - - - - - - - - -')],'k--k-kk-s---------',loop=False)
 S['lose']=build(9,[T('E5 D5 C5 B4 A4 - - - - - -'),T('C5 B4 A4 G#4 E4 - - - - - -'),T('A2 - E2 - A2 - - - - - -')],'k---k------',loop=False)
 # SFX on tone channel 2 + noise (channels 2,3)
@@ -99,5 +113,8 @@ X['move']=sfx([(200,5,None,15),(150,6,None,15)])
 X['ok']=sfx([(214,4,None,15)]*3+[(143,4,None,15)]*3+[(107,5,None,15)]*4)
 X['bell']=sfx([(p,min(15,2+i//3),None,15) for i in range(30) for p in((170,) if i%2 else (113,))])
 X['charge']=sfx([(400-i*22,6,None,15) for i in range(12)])
+X['grab']=sfx([(600,4,4,8),(500,3,4,6),(420,4,None,15),(360,6,None,15),(300,8,None,15)])
+X['crush']=sfx([(150+i*60,min(15,i),5,min(15,i)) for i in range(14)])
+X['tech']=sfx([(260-i*18,5,4,10) for i in range(9)])
 if __name__=='__main__':
     for k,v in {**S,**X}.items(): print(k,len(v))

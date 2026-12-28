@@ -64,6 +64,8 @@ def run(n):
     # floor
     T=tiles(ifl);U,inv,cnt=np.unique(T.reshape(-1,64),axis=0,return_inverse=True,return_counts=True);U=U.reshape(-1,8,8)
     C=train(U,cnt,NF,P);a,fl=assign(U,C,P);inv=inv.ravel();fm=(a|(fl<<9))[inv].reshape(64,FR_,FC_)
+    e_=np.abs(P[ifl.reshape(64,64,384)[1:32]]-P[ifl.reshape(64,64,384)[63:32:-1,:,::-1]]).sum(-1);print(n,'mirror mismatch px %.3f'%(e_>0).mean())
+    for k in range(33,64): fm[k]=fm[64-k][:,::-1]^512
     # panorama
     T=tiles(ip);n0=len(T);Up,ip2,cp=np.unique(T.reshape(-1,64),axis=0,return_inverse=True,return_counts=True);Up=Up.reshape(-1,8,8)
     G=train(Up,cp,NG,P,4000);Tg=T.reshape(PR,PC,8,8);D=[G];m=np.zeros((PR,PC),int);g=m.copy();sl=m.copy()

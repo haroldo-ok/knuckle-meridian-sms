@@ -2,7 +2,7 @@
 # builds the ROM: needs SDCC 4.2+ and devkitSMS (SMSlib, PSGlib, crt0, ihx2sms)
 set -e
 cd "$(dirname "$0")"; DK=${DEVKIT:-$HOME/.devkitsms}; export PATH=$DK/bin:$PATH
-O="-mz80 -I$DK/include --peep-file $DK/include/peep-rules.txt --opt-code-speed --max-allocs-per-node ${ALLOCS:-6000}"
+O="-mz80 -I$DK/include --peep-file $DK/include/peep-rules.txt --opt-code-speed --max-allocs-per-node ${ALLOCS:-20000}"
 sdcc -c $O gen/assets.c -o build/assets.rel; sdcc -c $O src/main.c -o build/main.rel
 sdcc -o build/game.ihx -mz80 --no-std-crt0 --data-loc 0xC000 $DK/lib/crt0_sms.rel build/main.rel build/assets.rel $DK/lib/SMSlib.lib $DK/lib/PSGlib.lib
 ihx2sms build/game.ihx build/code.sms
